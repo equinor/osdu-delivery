@@ -5,6 +5,16 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [Unreleased]
 
+### Mappings
+
+- **A lookup can match case.** `$caseSensitive: true` on a `$cache` node, a lookup or a `$search` node, and
+  `caseSensitive: true` beside a `replace`, find a record only by the value as written, case included, so keys that
+  differ only by case stay two records. A mapping's page has a **Match case** switch in the find, lookup and replace
+  editors, and the overview says how such a lookup decides
+  ([case-sensitive lookups](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-case.md)).
+
+## [1.0.9]
+
 ### Writing documents
 
 - **What a run would refuse a document for is underlined on the line it is about, as you type.** The command line the
