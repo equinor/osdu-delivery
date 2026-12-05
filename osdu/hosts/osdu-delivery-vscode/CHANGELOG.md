@@ -5,6 +5,14 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [Unreleased]
 
+### The explorer
+
+- **Where a deployment reads OSDU with each person's own rights, a page here says to open it in a browser.** The
+  explorer and a record's OSDU tab read OSDU with a token Microsoft gives a browser signed in with Microsoft, which a page
+  in the editor has none of; the title bar shows **OSDU needs a browser** and the page's own bar opens it there. Every
+  other page works as before
+  ([reading OSDU with your own rights](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/user-rights.md)).
+
 ### A flow's pages
 
 - **A flow's Issues tab lists what a check finds wrong with records it delivered anyway.** A **Findings** view beside
@@ -16,6 +24,10 @@ product's own changes are in the [repository's change log](https://github.com/Ta
   **Properties** on the flow's own rows, attribute by attribute, and a finding's panel says where it comes from, with
   **Check it now**, which opens the check at its attribute
   ([the GUI](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/gui.md)).
+- **A record's Verify reads its content back.** It compares the record's document and what its route delivered beside
+  it (a log's bulk data, RAFS tables, a Seismic Store dataset's objects, an ETP object and its arrays) with what was sent;
+  the verify badge's hover and the record's journey say what was compared and what differs, and `sqlflow records show`
+  prints it ([content verification](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/content-verification.md)).
 
 ### Mappings
 
@@ -24,6 +36,10 @@ product's own changes are in the [repository's change log](https://github.com/Ta
   differ only by case stay two records. A mapping's page has a **Match case** switch in the find, lookup and replace
   editors, and the overview says how such a lookup decides
   ([case-sensitive lookups](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-case.md)).
+- **A list of values keeps a number or a boolean every time it is given.** The dimensions of a 4 by 4 array read from two
+  columns render as `[4, 4]`, not `[4]`, in a mapping's staged records and in what a run sends; a text given twice is
+  still written once
+  ([lists of values](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-values.md#lists-of-values)).
 
 ## [1.0.9]
 

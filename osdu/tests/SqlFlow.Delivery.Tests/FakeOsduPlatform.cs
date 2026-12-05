@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -168,6 +169,14 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
     /// <summary>Whether RAFS stores content as blobs (<c>USE_BLOB_STORAGE</c>) rather than registering datasets.</summary>
     public bool RafsBlobMode { get; set; }
 
+    /// <summary>
+    /// Whether RAFS reads a SamplesAnalysis's analysis type from the field of its kind's major version, as later builds do
+    /// (<c>SampleAnalysisTypeIDs</c> on 1.x, <c>SampleAnalysisTypeID</c> on 2.x, either on another), rather than requiring
+    /// <c>SampleAnalysisTypeIDs</c> on every version, as the service's <c>main</c> does (osdu/specs/rafs-ddms/INTEGRATION.md
+    /// section 2.3).
+    /// </summary>
+    public bool RafsAnalysisTypeByMajorVersion { get; set; }
+
     /// <summary>The content RAFS holds, by <c>record id|content type</c>: the bytes, the media type and the schema version.</summary>
     public Dictionary<string, (byte[] Bytes, string MediaType, string SchemaVersion)> RafsContent { get; } = new(StringComparer.Ordinal);
 
@@ -307,7 +316,7 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
 
         if (path.StartsWith(DdmsRoot + "/", StringComparison.Ordinal))
         {
-            return Ddms(method, path[DdmsRoot.Length..], bytes, body);
+            return Ddms(method, path[DdmsRoot.Length..], bytes, body, uri);
         }
 
         if (path.StartsWith(WellDeliveryRoot + "/", StringComparison.Ordinal))
@@ -855,7 +864,7 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
     /// The Wellbore DDMS v3 calls the routes make: records written and read through a collection, bulk data written in one
     /// request (which sets the record's bulk link and gives it a new version), its description read back, and deletes.
     /// </summary>
-    private HttpResponseMessage Ddms(string method, string path, byte[] bytes, string? body)
+    private HttpResponseMessage Ddms(string method, string path, byte[] bytes, string? body, Uri uri)
     {
         if (path == "/about" && method == "GET")
         {
@@ -935,9 +944,22 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
 
             if (method == "GET")
             {
-                return Bulk.ContainsKey(recordId)
-                    ? Json(HttpStatusCode.OK, new JsonObject { ["numberOfRows"] = 1, ["columns"] = new JsonArray("MD", "GR") })
-                    : Error(HttpStatusCode.NotFound, "no bulk data");
+                if (!Bulk.TryGetValue(recordId, out var stored))
+                {
+                    return Error(HttpStatusCode.NotFound, "no bulk data");
+                }
+
+                // describe=true answers what the bulk holds; a plain read answers the bulk itself, as the service returns it
+                // (osdu/specs/wellbore-ddms/INTEGRATION.md, GET /{record_id}/data), in the form it was written in.
+                if (HttpUtility.ParseQueryString(uri.Query)["describe"] == "true")
+                {
+                    return Json(HttpStatusCode.OK, new JsonObject { ["numberOfRows"] = 1, ["columns"] = new JsonArray("MD", "GR") });
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(stored) { Headers = { ContentType = new MediaTypeHeaderValue(stored is [(byte)'{', ..] or [(byte)'[', ..] ? "application/json" : "application/x-parquet") } },
+                };
             }
         }
 
@@ -1254,6 +1276,14 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
             return RafsContentWrite(collection, recordId, typed ? parts[3] : collection, query["content_schema_version"], bytes, request);
         }
 
+        // A content read answers the table as it was written, parquet or JSON (osdu/specs/rafs-ddms/INTEGRATION.md section 5.2).
+        if (parts.Length == (typed ? 4 : 3) && parts[2] == "data" && method == "GET")
+        {
+            return RafsContent.TryGetValue(recordId + "|" + (typed ? parts[3] : collection), out var content)
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(content.Bytes) { Headers = { ContentType = new MediaTypeHeaderValue(content.MediaType) } } }
+                : RafsError(HttpStatusCode.NotFound, "No content found");
+        }
+
         return RafsError(HttpStatusCode.NotFound, "Not Found");
     }
 
@@ -1287,9 +1317,9 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
                 return RafsError(HttpStatusCode.UnprocessableEntity, $"Kind `{kind}` not supported in RAFS-DDMS. Supported kinds for this endpoint: [{string.Join(", ", accepted)}]");
             }
 
-            if (collection == "samplesanalysis" && record["data"]?["SampleAnalysisTypeIDs"] is not JsonArray { Count: > 0 })
+            if (collection == "samplesanalysis" && RafsMissingAnalysisType(record, kindParts[3]) is { } missing)
             {
-                return RafsError(HttpStatusCode.UnprocessableEntity, "Missing SampleAnalysisTypeIDs in index 0");
+                return RafsError(HttpStatusCode.UnprocessableEntity, $"Missing {missing} in index 0");
             }
         }
 
@@ -1409,6 +1439,31 @@ public sealed partial class FakeOsduPlatform : HttpMessageHandler
 
     private static HttpResponseMessage RafsError(HttpStatusCode status, string reason)
         => Json(status, new JsonObject { ["code"] = (int)status, ["reason"] = reason });
+
+    /// <summary>
+    /// The analysis type field(s) RAFS finds empty on a SamplesAnalysis of <paramref name="kindVersion"/>, as its error names
+    /// them, or null when it names a type. A field counts when it holds an id, as RAFS's <c>get_id</c> reads a string or a list.
+    /// </summary>
+    private string? RafsMissingAnalysisType(JsonObject record, string kindVersion)
+    {
+        static bool Named(JsonNode? node) => node switch
+        {
+            JsonArray items => items.Any(i => i is JsonValue v && v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Length > 0),
+            JsonValue v => v.GetValueKind() == JsonValueKind.String && v.GetValue<string>().Length > 0,
+            _ => false,
+        };
+
+        var data = record["data"];
+        string[] fields = !RafsAnalysisTypeByMajorVersion
+            ? ["SampleAnalysisTypeIDs"]
+            : kindVersion.Split('.')[0] switch
+            {
+                "1" => ["SampleAnalysisTypeIDs"],
+                "2" => ["SampleAnalysisTypeID"],
+                _ => ["SampleAnalysisTypeID", "SampleAnalysisTypeIDs"],
+            };
+        return fields.Any(f => Named(data?[f])) ? null : string.Join(" or ", fields);
+    }
 
     /// <summary>
     /// The historian's ingestion service as its brief reads the code (osdu/specs/production-timeseries/INTEGRATION.md

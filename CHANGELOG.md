@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **OSDU can be read with each person's own rights.** With `Osdu:UserRights:Enabled` on, the explorer, its builders'
+  previews and a record's OSDU tab read OSDU with a token Microsoft Entra gives the GUI for the person signed in, so each
+  person sees what their own entitlements let them see; writes, operator actions, runs and schedules keep the
+  partition's client. The GUI asks Microsoft for the token silently and offers **Sign in to read OSDU** when Microsoft
+  needs the person, and every refusal says why. Off by default: the Terraform (`osdu_user_rights`) and Bicep
+  (`osduUserRights`) list ADME's `access_as_user` permission on the sign-in registration, optionally with consent, before
+  the switch is turned on ([reading OSDU with your own rights](osdu/docs/reference/concepts/user-rights.md)).
+- **A verify reads a record's content back and names what differs from what was sent.** A verify compared versions only,
+  so a record OSDU held at the version a delivery made but not as it was sent passed. With `content` in its payload
+  (`sqlflow run <flow> --operation verify --payload '{"content":true}'`), and always from a record's **Verify** in the GUI,
+  it reads back each record's document, compared path by path with what was delivered, and what its route delivered
+  beside it: a Wellbore DDMS log's bulk data, RAFS's content tables, a Seismic Store dataset's objects (downloaded with
+  the service's read credential) and an ETP object with its arrays, each compared with a digest its delivery recorded. A
+  record whose content differs is `drifted`; the ledger keeps what was compared and what differs, never a value
+  (`osdu.Record.LastVerifyDetail`), shown by `sqlflow records show`, the API's `lastVerifyDetail` and the GUI's verify
+  badge ([content verification](osdu/docs/reference/concepts/content-verification.md)).
 - **A flow's Issues tab lists what a check finds wrong with records it delivered anyway.** In the default
   `validation.mode: report` a delivery sends a record that breaks its schema, and an assertion that reports lets its record
   through, so the Issues tab, which listed only blocked records, missed what a mapping's data check finds. The ledger now
@@ -1485,6 +1501,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   says ([Upgrading an estate](osdu/docs/reference/concepts/templates.md#upgrading-an-estate-that-saved-templates-in-the-database)).
 
 ### Fixed
+- **A SamplesAnalysis 2.0.0 goes to RAFS.** The RAFS route held every SamplesAnalysis that did not name its analysis type
+  in `data.SampleAnalysisTypeIDs`, the list of the 1.x kinds, so a 2.0.0 record, which names it in
+  `data.SampleAnalysisTypeID`, never reached the service. It now takes the field the kind's version has, and a RAFS that
+  reads only the list holds the record with its own reason
+  ([RAFS](osdu/docs/reference/flow/ddms-services.md#rock-and-fluid-sample-ddms-rafsv2)).
+- **The ledger works on a catalog whose collation is not the server's.** The temporary tables the ledger stages through
+  took `tempdb`'s collation, so on a database created with another (restored from another server, or made to a company's
+  standard) a delivery that records artifacts (a file, a dataset, an ETP dataspace) failed every record with "Cannot
+  resolve the collation conflict", and so did every dimension build. Every temporary table now names the collation of
+  the columns it meets
+  ([the database's collation](osdu/docs/reference/concepts/database.md#the-databases-collation)).
+- **A list of values keeps a number or a boolean every time it is given.** A list read from several columns wrote a
+  value given twice once, so the dimensions of a 4 by 4 array (`Dimensions: [{$from: rows}, {$from: columns}]`) came out
+  as `[4]`, and a point with equal coordinates lost one. Only a text given twice is written once now, whatever its case;
+  a list of text is still a set of groups, tags or ids
+  ([lists of values](osdu/docs/reference/flow/mapping-values.md#lists-of-values)).
 - **A YAML document keeps its colours in VS Code while it is typed.** The language server painted every key as a
   property, which a theme colours as a variable or not at all, over the YAML grammar's colour, and painted nothing
   while a line was half typed, so the colours came and went. It now colours only a value its key allows, and the

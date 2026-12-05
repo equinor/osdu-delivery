@@ -3,10 +3,12 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 using SqlFlow.Core;
 using SqlFlow.Delivery.Http;
 using SqlFlow.Delivery.Model;
 using SqlFlow.Delivery.Protocols;
+using SqlFlow.Delivery.Storage;
 
 namespace SqlFlow.Delivery.Engine.Protocols.Ddms;
 
@@ -69,6 +71,7 @@ internal sealed partial class RafsShape(DdmsShapeContext context) : IDdmsShape
     private readonly DdmsRouting _routing = context.Routing;
     private readonly long _requestBodyCeiling = context.RequestBodyCeiling;
     private readonly TimeProvider _time = context.Time;
+    private readonly ILogger _logger = context.Logger;
     private readonly ConcurrentDictionary<string, Lazy<Task<IReadOnlyDictionary<string, IReadOnlyList<string>>>>> _catalogues = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<string?>>> _schemas = new(StringComparer.Ordinal);
 
@@ -241,6 +244,11 @@ internal sealed partial class RafsShape(DdmsShapeContext context) : IDdmsShape
                         answered["dataset"] = dataset;
                     }
 
+                    if (await TableDigestAsync(work.TargetId, payload, content, ct).ConfigureAwait(false) is { } digest)
+                    {
+                        answered[DigestValue] = digest.Encode();
+                    }
+
                     steps.Add(step, started, (int)result.Status, answered);
                     await work.ReportStepAsync(step, answered, ContentArtifacts(work, content.ContentType, urn, committed), ct).ConfigureAwait(false);
                     values = answered;
@@ -303,6 +311,126 @@ internal sealed partial class RafsShape(DdmsShapeContext context) : IDdmsShape
 
     public Task<JsonObject?> ReadAsync(DdmsRecordPaths paths, string targetId, CancellationToken ct)
         => RecordWriter.ReadAsync(_client, RecordUrl(RouteOf(paths), targetId), ct, DdmsShapeValues.NoStore);
+
+    /// <summary>
+    /// The record's document, compared path by path with the one delivered, the content URNs RAFS lists in
+    /// <c>data.DDMSDatasets</c> left out; and each content table the delivery sent, read back from RAFS in the form it was
+    /// sent in and digested as the delivery digested it (osdu/docs/reference/concepts/content-verification.md). Only the
+    /// columns sent are compared: RAFS may hand a table back with columns it adds.
+    /// </summary>
+    public async Task<ContentCheck> CheckContentAsync(DdmsRecordPaths paths, ContentCheckRequest request, JsonObject? held, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        ArgumentNullException.ThrowIfNull(request);
+        var written = new List<string> { "data.DDMSDatasets" };
+        written.AddRange(OwnedContent.WrittenPaths(request.TargetState, _options.PreserveDataKeys));
+        var parts = new List<ContentPart> { HeldDocument.Compare(held, request.Delivered, written) };
+        if (held is null)
+        {
+            return ContentCheck.Of(parts);
+        }
+
+        var route = RouteOf(paths);
+        var state = request.TargetState ?? new Dictionary<string, string>(StringComparer.Ordinal);
+        var types = state.Keys
+            .Where(k => k.StartsWith("content.", StringComparison.Ordinal) && k.EndsWith(".urn", StringComparison.Ordinal))
+            .Select(k => k["content.".Length..^".urn".Length])
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        foreach (var type in types)
+        {
+            parts.Add(await TablePartAsync(route, request.TargetId, type, state, ct).ConfigureAwait(false));
+        }
+
+        return ContentCheck.Of(parts);
+    }
+
+    /// <summary>The target state value under <c>content.&lt;type&gt;</c> holding the digest of the table a delivery sent.</summary>
+    internal const string DigestValue = "digest";
+
+    private async Task<ContentPart> TablePartAsync(DdmsRoute route, string targetId, string type, IReadOnlyDictionary<string, string> state, CancellationToken ct)
+    {
+        var part = $"{type} content";
+        if (route.DataPath is null)
+        {
+            return ContentPart.NotCompared(part, $"{route.Describe()} keeps no content");
+        }
+
+        if (!state.TryGetValue($"content.{type}.{DigestValue}", out var recorded) || string.IsNullOrEmpty(recorded))
+        {
+            return ContentPart.NotCompared(part, "its delivery recorded no digest of the table it sent (delivered before digests were recorded)");
+        }
+
+        if (Hashing.TableDigest.Decode(recorded, out var problem) is not { } sent)
+        {
+            return ContentPart.NotCompared(part, problem!);
+        }
+
+        var url = _client.Url(route.DataPath, new Dictionary<string, string>(StringComparer.Ordinal) { ["id"] = targetId, ["contentType"] = type });
+        if (state.TryGetValue($"content.{type}.schemaVersion", out var version) && !string.IsNullOrEmpty(version))
+        {
+            url = OsduHttpClient.WithQuery(url, "content_schema_version", version);
+        }
+
+        var result = await _client.SendJsonAsync(HttpMethod.Get, url, null, new HashSet<int> { 404 }, ct, headers: DdmsShapeValues.NoStore).ConfigureAwait(false);
+        if (result.Status == System.Net.HttpStatusCode.NotFound)
+        {
+            return ContentPart.Compared(part, ["RAFS serves no such table for the record"]);
+        }
+
+        var heldTable = new Hashing.TableDigestBuilder();
+        try
+        {
+            if (result.ContentType is { } media && media.Contains("parquet", StringComparison.OrdinalIgnoreCase))
+            {
+                using var body = new MemoryStream(result.Body, writable: false);
+                await TableDigests.AppendParquetAsync(heldTable, body, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                using var document = JsonDocument.Parse(result.Body);
+                TableDigests.AppendJson(heldTable, document.RootElement);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidDataException or JsonException or Parquet.ParquetException or IOException or NotSupportedException)
+        {
+            return ContentPart.NotCompared(part, $"the table RAFS serves ({result.ContentType ?? "no content type"}, {result.Body.Length} bytes) could not be read: {ex.Message}");
+        }
+
+        return ContentPart.Compared(part, Hashing.TableDigest.Compare(sent, heldTable.Build().Only(sent.Columns.Select(c => c.Name))));
+    }
+
+    /// <summary>
+    /// The digest of the content table <paramref name="content"/> sends, read as its media type says (parquet, or JSON as
+    /// split or records). A table that cannot be read for a digest leaves the delivery without one, said in the log; the
+    /// delivery stands, and a content check later says it has no digest to compare with.
+    /// </summary>
+    private async Task<Hashing.TableDigest?> TableDigestAsync(string targetId, IPayloadSource payload, RafsContent content, CancellationToken ct)
+    {
+        var builder = new Hashing.TableDigestBuilder();
+        try
+        {
+            await using var stream = await payload.OpenAsync(content.File, ct).ConfigureAwait(false);
+            if (content.MediaType.Contains("parquet", StringComparison.OrdinalIgnoreCase))
+            {
+                await TableDigests.AppendParquetAsync(builder, stream, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
+                TableDigests.AppendJson(builder, document.RootElement);
+            }
+
+            return builder.Build();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or Parquet.ParquetException or NotSupportedException or ArgumentException)
+        {
+            _logger.LogWarning(
+                "The {ContentType} content of {TargetId} was delivered, but no digest of it was recorded, so a content check cannot compare it: {Reason}",
+                content.ContentType, targetId, ex.Message);
+            return null;
+        }
+    }
 
     /// <summary>
     /// The reversible scope is RAFS's logical delete (<c>DELETE /v2/{collection}/{id}</c>, storage's <c>:delete</c>
@@ -677,9 +805,9 @@ internal sealed partial class RafsShape(DdmsShapeContext context) : IDdmsShape
         }
 
         if (string.Equals(route.Collection.EntityType, "work-product-component--SamplesAnalysis", StringComparison.OrdinalIgnoreCase)
-            && !(data["SampleAnalysisTypeIDs"] is JsonArray types && types.Any(t => Text(t) is not null)))
+            && AnalysisTypeProblem(data, parts[3]) is { } untyped)
         {
-            return "data.SampleAnalysisTypeIDs names no analysis type; RAFS requires at least one on a SamplesAnalysis";
+            return untyped;
         }
 
         if (string.Equals(route.Collection.EntityType, "work-product-component--SaturationFunctionSet", StringComparison.OrdinalIgnoreCase)
@@ -689,6 +817,32 @@ internal sealed partial class RafsShape(DdmsShapeContext context) : IDdmsShape
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Why a SamplesAnalysis names no analysis type RAFS would take, or null when it names one. The SamplesAnalysis kind keeps
+    /// the type in <c>data.SampleAnalysisTypeIDs</c> (an array) in its 1.x versions and in <c>data.SampleAnalysisTypeID</c> (one
+    /// id) from 2.0.0. RAFS deployments read them differently: the service's <c>main</c> requires the array on every version,
+    /// later builds the field of the kind's major version, and either on a major version they do not know
+    /// (osdu/specs/rafs-ddms/INTEGRATION.md section 2.3). So a 1.x record needs the array, and any later one either field; the
+    /// service decides the rest, and a refusal comes back as its own reason.
+    /// </summary>
+    internal static string? AnalysisTypeProblem(JsonObject data, string kindVersion)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentException.ThrowIfNullOrWhiteSpace(kindVersion);
+        var major = kindVersion.Split('.')[0];
+        var array = data["SampleAnalysisTypeIDs"] is JsonArray types && types.Any(t => Text(t) is not null);
+        if (string.Equals(major, "1", StringComparison.Ordinal))
+        {
+            return array
+                ? null
+                : "data.SampleAnalysisTypeIDs names no analysis type; RAFS requires at least one on a SamplesAnalysis of a 1.x kind";
+        }
+
+        return array || Text(data["SampleAnalysisTypeID"]) is not null
+            ? null
+            : $"neither data.SampleAnalysisTypeID nor data.SampleAnalysisTypeIDs names an analysis type; RAFS requires one on a SamplesAnalysis of a {major}.x kind";
     }
 
     /// <summary>

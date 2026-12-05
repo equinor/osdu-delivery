@@ -1781,6 +1781,7 @@
         "delivery-concept-ledger",
         "delivery-guide-deployment",
         "delivery-guide-mcp",
+        "delivery-concept-user-rights",
         "cli-auth"
       ],
       "sourceRefs": [
@@ -2073,6 +2074,65 @@
         "osdu/gui/src/features/delivery/compute/ComputeUsagePage.tsx",
         "osdu/gui/src/features/delivery/compute/computeUsageModel.ts",
         "osdu/gui/src/api/computeUsage.ts"
+      ]
+    },
+    {
+      "id": "delivery-concept-content-verification",
+      "corpus": "reference",
+      "path": "concepts/content-verification.md",
+      "title": "Content verification: reading back what a delivery sent, the record and the data beside it, and naming what differs",
+      "type": "concept",
+      "summary": "A verify with content reads back each record and its DDMS data (bulk, objects, files, tables) and compares them with what was sent.",
+      "keywords": [
+        "content verification",
+        "content check",
+        "read back",
+        "verify content",
+        "bulk digest",
+        "table digest",
+        "xml digest",
+        "lastverifydetail",
+        "drifted",
+        "content differs",
+        "wellbore ddms bulk",
+        "rafs content",
+        "seismic store objects",
+        "etp arrays",
+        "download-connection-string"
+      ],
+      "related": [
+        "delivery-concept-protocols",
+        "delivery-flow-delivery",
+        "delivery-flow-routes",
+        "delivery-flow-ddms",
+        "delivery-flow-ddms-services",
+        "delivery-cli-run",
+        "delivery-cli-records",
+        "delivery-concept-ledger",
+        "delivery-concept-change-detection"
+      ],
+      "sourceRefs": [
+        "osdu/src/SqlFlow.Delivery/Protocols/ContentCheck.cs",
+        "osdu/src/SqlFlow.Delivery/Protocols/IDeliveryProtocol.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Verify/Verifier.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/HeldDocument.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/OwnedContent.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/OsduRecordProtocol.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/OsduDdmsProtocol.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/IDdmsShape.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/WellboreDdmsV3Shape.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/RafsShape.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/SeismicStoreShape.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/SeismicObjectStores.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/OsduEtpProtocol.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Etp/EtpContent.cs",
+        "osdu/src/SqlFlow.Delivery/Hashing/TableDigest.cs",
+        "osdu/src/SqlFlow.Delivery/Hashing/XmlDigest.cs",
+        "osdu/src/SqlFlow.Delivery/Storage/TableDigests.cs",
+        "osdu/src/SqlFlow.Delivery/Planning/RenderPaths.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/DeliveryRunPayload.cs",
+        "osdu/src/SqlFlow.Delivery/Ledger/OsduLedger.Verify.cs",
+        "osdu/src/SqlFlow.Delivery.Data/DeliveryEntities.Records.cs"
       ]
     },
     {
@@ -2516,7 +2576,8 @@
         "delivery-flow-dimension",
         "delivery-flow-inventory",
         "delivery-flow-inventory-selections",
-        "delivery-concept-partitions"
+        "delivery-concept-partitions",
+        "delivery-concept-user-rights"
       ],
       "sourceRefs": [
         "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DeliveryExplorerEndpoints.cs",
@@ -4392,6 +4453,61 @@
         "osdu/gui/src/features/delivery/templateFormat.ts",
         "osdu/samples/welldb/templates/osdu_wks_work-product-component--WellLog_1.4.0.json",
         "osdu/samples/welldb/templates/osdu_wks_master-data--Wellbore_1.3.0.json"
+      ]
+    },
+    {
+      "id": "delivery-concept-user-rights",
+      "corpus": "reference",
+      "path": "concepts/user-rights.md",
+      "title": "Reading OSDU with your own rights: the explorer and a record's OSDU view as your entitlements allow",
+      "type": "concept",
+      "summary": "How a person's reads of OSDU in the GUI use their own Entra token instead of the partition's client, what to set up, and what each refusal means.",
+      "keywords": [
+        "user rights",
+        "own rights",
+        "own entitlements",
+        "personal token",
+        "delegated token",
+        "user token",
+        "adme user token",
+        "access_as_user",
+        "energy.azure.com",
+        "on behalf of",
+        "sign in to read osdu",
+        "X-Osdu-Authorization",
+        "Osdu:UserRights",
+        "osdu_user_rights",
+        "who sees what in the explorer",
+        "entitlements"
+      ],
+      "related": [
+        "delivery-concept-explorer",
+        "delivery-concept-authentication-and-identity",
+        "delivery-concept-partitions",
+        "delivery-concept-control-plane",
+        "delivery-guide-deployment",
+        "delivery-guide-vscode",
+        "concept-authentication-and-identity"
+      ],
+      "sourceRefs": [
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/OsduUserRights.cs",
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DeliveryExplorerEndpoints.UserRights.cs",
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DirectOperationRunner.cs",
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Configuration/DeliveryModuleOptions.cs",
+        "osdu/src/SqlFlow.Delivery/Http/OsduPersonToken.cs",
+        "osdu/src/SqlFlow.Delivery/Http/HttpRuntime.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/OsduHttpClient.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/Etp/EtpConnection.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/OsduPersonReads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/TargetClients.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/ExploreOperation.cs",
+        "osdu/gui/src/api/osduRights.ts",
+        "osdu/gui/src/api/osduRightsModel.ts",
+        "osdu/gui/src/features/delivery/OsduSignIn.tsx",
+        "osdu/deploy/terraform/variables.tf",
+        "osdu/deploy/terraform/modules/entra-app/main.tf",
+        "osdu/deploy/bicep/main.bicep",
+        "osdu/deploy/bicep/entra-app.bicep"
       ]
     },
     {
@@ -8639,11 +8755,14 @@
         "delivery-cli-run",
         "delivery-guide-vscode",
         "delivery-concept-ai-features",
-        "delivery-concept-eu-ai-act"
+        "delivery-concept-eu-ai-act",
+        "delivery-guide-mcp-tool-routes"
       ],
       "sourceRefs": [
         "osdu/hosts/osdu-delivery-mcp/Cargo.toml",
         "osdu/hosts/osdu-delivery-mcp/build.rs",
+        "osdu/hosts/osdu-delivery-mcp/control-plane-routes.json",
+        "osdu/hosts/osdu-delivery-mcp/src/api.rs",
         "osdu/hosts/osdu-delivery-mcp/src/lib.rs",
         "osdu/hosts/osdu-delivery-mcp/src/main.rs",
         "osdu/hosts/osdu-delivery-mcp/src/docs.rs",
@@ -8674,6 +8793,43 @@
         "sqlflow/tools/sqlflow-mcp/src/control_plane.rs",
         "sqlflow/tools/sqlflow-mcp/src/config.rs",
         "sqlflow/tools/sqlflow-mcp/src/http_server.rs"
+      ]
+    },
+    {
+      "id": "delivery-guide-mcp-tool-routes",
+      "corpus": "reference",
+      "path": "guides/mcp-tool-routes.md",
+      "title": "The delivery tools' route table: what each MCP tool may call, and what an assistant run may reach",
+      "type": "guide",
+      "summary": "control-plane-routes.json: every route each delivery_* tool calls. The MCP server is built from it, and the assistant's fence is checked against it.",
+      "keywords": [
+        "route table",
+        "control-plane-routes.json",
+        "delivery tool routes",
+        "add a delivery tool",
+        "assistant run",
+        "delegated token",
+        "DeliveryAssistantAccess",
+        "reader tool",
+        "operator action",
+        "closed to an assistant run"
+      ],
+      "related": [
+        "delivery-guide-mcp",
+        "delivery-concept-authentication-and-identity",
+        "delivery-concept-ai-features"
+      ],
+      "sourceRefs": [
+        "osdu/hosts/osdu-delivery-mcp/control-plane-routes.json",
+        "osdu/hosts/osdu-delivery-mcp/build.rs",
+        "osdu/hosts/osdu-delivery-mcp/src/api.rs",
+        "osdu/hosts/osdu-delivery-mcp/src/tools/mod.rs",
+        "osdu/hosts/osdu-delivery-mcp/tests/server.rs",
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Configuration/DeliveryAssistantAccess.cs",
+        "osdu/tests/SqlFlow.Delivery.ControlPlane.Tests/DeliveryAssistantAccessRoutesTests.cs",
+        "osdu/tests/SqlFlow.Delivery.ControlPlane.Tests/DeliveryAssistantAccessTests.cs",
+        "tools/test.sh",
+        ".github/workflows/ci.yml"
       ]
     },
     {
@@ -9159,6 +9315,7 @@
         "delivery-guide-writing-a-mapping",
         "delivery-concept-templates",
         "delivery-concept-authentication-and-identity",
+        "delivery-concept-user-rights",
         "delivery-wiki-0039-vscode-extension-is-an-mcp-client",
         "delivery-wiki-0060-vscode-shows-the-gui"
       ],
@@ -12303,7 +12460,9 @@
         "OSDU_URL",
         "client credentials"
       ],
-      "related": [],
+      "related": [
+        "delivery-wiki-0063-reads-with-each-persons-own-rights"
+      ],
       "sourceRefs": [
         "osdu/src/SqlFlow.Delivery/Engine/Operations/PartitionConnection.cs",
         "osdu/src/SqlFlow.Delivery/Engine/Operations/ExploreOperation.cs",
@@ -13630,7 +13789,8 @@
       ],
       "related": [
         "delivery-wiki-0039-vscode-extension-is-an-mcp-client",
-        "delivery-wiki-0040-dry-run-of-a-mapping"
+        "delivery-wiki-0040-dry-run-of-a-mapping",
+        "delivery-wiki-0063-reads-with-each-persons-own-rights"
       ],
       "sourceRefs": [
         "sqlflow/gui/src/embed/protocol.ts",
@@ -13721,6 +13881,39 @@
         "osdu/src/SqlFlow.Delivery/Engine/Reversals/VersionWriteBack.cs",
         "osdu/src/SqlFlow.Delivery/Catalog/AccessRestrictionRegistry.cs",
         "osdu/src/SqlFlow.Delivery.Data/DeliveryEntities.cs"
+      ]
+    },
+    {
+      "id": "delivery-wiki-0063-reads-with-each-persons-own-rights",
+      "corpus": "wiki",
+      "path": "decisions/0063-reads-with-each-persons-own-rights.md",
+      "title": "Decision 0063: a person's reads of OSDU are made with their own Entra token, carried by the browser, behind a switch",
+      "type": "decision",
+      "summary": "Why the explorer and a record's OSDU view read with the person's own token from the GUI's Microsoft sign-in, and why not on-behalf-of or a filter.",
+      "keywords": [
+        "user rights",
+        "own rights",
+        "delegated token",
+        "on behalf of",
+        "adme user token",
+        "access_as_user",
+        "explorer integrity",
+        "entitlements",
+        "X-Osdu-Authorization"
+      ],
+      "related": [
+        "delivery-wiki-0020-explorer-partition-connection",
+        "delivery-wiki-0060-vscode-shows-the-gui"
+      ],
+      "sourceRefs": [
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/OsduUserRights.cs",
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DirectOperationRunner.cs",
+        "osdu/src/SqlFlow.Delivery/Http/HttpRuntime.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/OsduPersonReads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/TargetClients.cs",
+        "osdu/gui/src/api/osduRights.ts",
+        "sqlflow/gui/src/auth/entraAccess.ts",
+        "osdu/deploy/terraform/modules/entra-app/main.tf"
       ]
     },
     {

@@ -261,6 +261,107 @@ public sealed class RafsRouteTests
         Assert.Empty(platform.Calls);
     }
 
+    [Theory]
+    // A 1.x SamplesAnalysis names its types in the array; a 2.x one in the single id, or the array; a later one in either.
+    [InlineData("1.0.0", "SampleAnalysisTypeIDs", true)]
+    [InlineData("1.0.0", "SampleAnalysisTypeID", false)]
+    [InlineData("2.0.0", "SampleAnalysisTypeID", true)]
+    [InlineData("2.0.0", "SampleAnalysisTypeIDs", true)]
+    [InlineData("3.0.0", "SampleAnalysisTypeID", true)]
+    [InlineData("3.0.0", "SampleAnalysisTypeIDs", true)]
+    [InlineData("2.0.0", null, false)]
+    public void A_samples_analysis_names_its_analysis_type_in_the_field_its_kind_version_has(string version, string? field, bool named)
+    {
+        var data = new JsonObject { ["Name"] = "porosity run" };
+        if (field == "SampleAnalysisTypeIDs")
+        {
+            data[field] = new JsonArray("dev:reference-data--SampleAnalysisType:BasicRockProperties.RoutineCoreAnalysis:");
+        }
+        else if (field is not null)
+        {
+            data[field] = "dev:reference-data--SampleAnalysisType:BasicRockProperties.RoutineCoreAnalysis:";
+        }
+
+        var problem = RafsShape.AnalysisTypeProblem(data, version);
+
+        Assert.Equal(named, problem is null);
+        if (!named)
+        {
+            Assert.Contains(
+                version.StartsWith("1.", StringComparison.Ordinal)
+                    ? "data.SampleAnalysisTypeIDs names no analysis type; RAFS requires at least one on a SamplesAnalysis of a 1.x kind"
+                    : "neither data.SampleAnalysisTypeID nor data.SampleAnalysisTypeIDs names an analysis type; RAFS requires one on a SamplesAnalysis of a 2.x kind",
+                problem,
+                StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_samples_analysis_2_0_0_naming_its_type_in_the_single_id_goes_to_a_rafs_that_reads_it_and_is_held_with_the_reason_of_one_that_does_not()
+    {
+        var typed = FakeOsduPlatform.Record(AnalysisId, "osdu:wks:work-product-component--SamplesAnalysis:2.0.0", new JsonObject
+        {
+            ["Name"] = "porosity run",
+            ["SampleAnalysisTypeID"] = "dev:reference-data--SampleAnalysisType:BasicRockProperties.RoutineCoreAnalysis:",
+            ["Parameters"] = new JsonArray(),
+        });
+
+        // A RAFS that reads the field of the kind's major version takes the record as it is.
+        var reading = new FakeOsduPlatform { RafsAnalysisTypeByMajorVersion = true };
+        using (var rig = new Rig(reading))
+        {
+            var outcome = await rig.Protocol.DeliverAsync(Work(typed.DeepClone().AsObject()));
+            Assert.True(outcome.Succeeded, outcome.Failure?.Message);
+            Assert.Equal("dev:reference-data--SampleAnalysisType:BasicRockProperties.RoutineCoreAnalysis:", reading.Records[AnalysisId]["data"]!["SampleAnalysisTypeID"]!.GetValue<string>());
+        }
+
+        // The service's main requires the array on every version: the route sends the record, and RAFS's refusal comes back
+        // with its own reason, a 422 the worker does not retry.
+        var requiring = new FakeOsduPlatform();
+        using (var rig = new Rig(requiring))
+        {
+            var refused = await Assert.ThrowsAsync<OsduStatusException>(() => rig.Protocol.DeliverAsync(Work(typed.DeepClone().AsObject())));
+            Assert.Equal(422, refused.StatusCode);
+            Assert.Contains("Missing SampleAnalysisTypeIDs in index 0", refused.Message, StringComparison.Ordinal);
+            Assert.False(requiring.Records.ContainsKey(AnalysisId));
+            Assert.Single(requiring.Calls, c => c.Method == HttpMethod.Post);
+        }
+    }
+
+    [Fact]
+    public async Task A_content_check_reads_each_table_back_and_names_what_changed_in_it_or_in_the_record_after_the_delivery()
+    {
+        var platform = new FakeOsduPlatform();
+        using var rig = new Rig(platform);
+        var document = Analysis();
+        var delivered = await rig.Protocol.DeliverAsync(Work(document.DeepClone().AsObject(), new NamedFiles(("nmr.parquet", Table("SamplesAnalysisID", AnalysisId, 3)))));
+        Assert.True(delivered.Succeeded, delivered.Failure?.Message);
+        Assert.StartsWith("[\"t1\"", delivered.Returned["content.nmr.digest"], StringComparison.Ordinal);
+        var request = new ContentCheckRequest(AnalysisId, delivered.TargetVersion, delivered.Returned, SqlFlow.Delivery.Planning.RenderPaths.Of(SqlFlow.Delivery.Json.CanonicalJson.ToString(document)));
+
+        // As delivered: the record's document (RAFS's content URNs aside) and the table, read back from RAFS.
+        var same = await rig.Protocol.CheckContentAsync(request);
+        Assert.Equal(ContentCheckOutcome.Same, same.Outcome);
+        Assert.Equal(["document", "nmr content"], same.Checked);
+
+        // A table RAFS holds with a row fewer, and a record renamed behind the delivery's back, are each named, without a value.
+        var stored = platform.RafsContent[AnalysisId + "|nmr"];
+        platform.RafsContent[AnalysisId + "|nmr"] = (Table("SamplesAnalysisID", AnalysisId, 2), stored.MediaType, stored.SchemaVersion);
+        platform.Records[AnalysisId]["data"]!["Name"] = "renamed";
+        var differs = await rig.Protocol.CheckContentAsync(request);
+        Assert.Equal(ContentCheckOutcome.Differs, differs.Outcome);
+        Assert.Contains("document: data.Name held with another value than sent", differs.Differences);
+        Assert.Contains("nmr content: column Value: 3 row(s) sent, 2 held", differs.Differences);
+        Assert.DoesNotContain("renamed", differs.Describe(), StringComparison.Ordinal);
+
+        // A record delivered before digests were recorded is compared by its document alone, and says why.
+        var older = delivered.Returned.Where(v => !v.Key.EndsWith(".digest", StringComparison.Ordinal)).ToDictionary(v => v.Key, v => v.Value, StringComparer.Ordinal);
+        platform.Records[AnalysisId]["data"]!["Name"] = "NMR run";
+        var undigested = await rig.Protocol.CheckContentAsync(request with { TargetState = older });
+        Assert.Equal(ContentCheckOutcome.Same, undigested.Outcome);
+        Assert.Contains("nmr content: its delivery recorded no digest of the table it sent", undigested.Reason, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_metadata_update_carries_the_content_urns_the_stored_record_holds_and_a_retry_resumes_past_written_tables()
     {
