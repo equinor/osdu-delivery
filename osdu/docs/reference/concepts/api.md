@@ -85,9 +85,9 @@ module registers, grouped by area, with the policy it is mapped under, its param
 
 ## How the routes behave
 
-**Policies.** The module registers no policy of its own: it maps its routes into SQLFlow's policy groups. `read`,
-`operate` and `author` are names only, each resolving to "a signed-in user", so any valid token, whatever scopes it
-carries, reaches every route of those three groups. Only `admin` checks the token, for the `admin` scope, on sixteen routes
+**Policies.** The module registers no policy of its own: it maps its routes into SQLFlow's policy groups, each of which
+checks its scope on the token: `read` (every role), `operate` and `author` (an operator, an admin), `admin` (an admin) on
+sixteen routes. A token without the scope a route needs is answered 403 `Scope required`, naming the scope
 ([authentication and identity](authentication-and-identity.md)). The Policy column says which group a route is in.
 
 **Addressing.** A flow's routes take the catalog's pipeline id (`/flows/{pipelineId}/...`). A record's routes take the
@@ -111,6 +111,13 @@ response; a failure is a problem saying which side failed: 502
 every resolved secret redacted. A value check is a compute task for a node: 202 with `/api/v1/compute/tasks/{taskId}` to
 poll. A redelivery, a sync, a verify, a removal, a reversal and a ledger deletion are runs: 202 with `/api/v1/runs/{runId}`
 to follow. The control plane never delivers.
+
+**AI clients.** A call the MCP server marks as its own (`X-SqlFlow-Surface`, which every call it makes carries), or one
+made with an assistant run's token, is refused with 403 `Not available to an AI client` on the routes that destroy or
+reverse what earlier runs wrote: removing, deleting or purging records, reversing a run, deleting a ledger or what a
+missing document left, an inventory's removals and restores, approving a removal flow's held removals, pruning a cache's
+history and removing a dimension (`DeliveryAssistantAccess.Destructive`). A person's own call is unchanged
+([what an AI client cannot start](../guides/mcp.md#what-an-ai-client-cannot-start)).
 
 **Paging.** `page`/`pageSize` lists use the platform's pages (50 by default, at most 200). Cursor lists take `after` and
 `limit` and answer `next`, the value to pass as `after`.
@@ -296,7 +303,7 @@ Every cache route but `GET /caches` names one partition's cache with `scope` (or
 | `GET /cache/versions` | read | `scope` | The versions, newest first, with the flow and run that wrote each, and `prunedUtc` once the retention pruned a version's records. |
 | `GET /cache/history` | read | `scope`, `type` | Each version with how many records it changed, added and removed, and `beforePruned` when the version before it is pruned. |
 | `GET /cache/diff` | read | `scope`, `from`, `to`, `type`, `change`, `search`, `page`, `pageSize` | What changed between two versions (`to` defaults to the current one). |
-| `GET /cache/tags` | read | `status` (`pending`, `approved`, `rolling`, `delivering`, `rejected`, `applied`), `scope`, `page`, `pageSize` | The cache changes delivered records were built from, and what each reaches. |
+| `GET /cache/tags` | read | `status` (`pending`, `approved`, `rolling`, `delivering`, `rejected`, `applied`), `scope`, `page`, `pageSize` | The cache changes delivered records were built from, and what each reaches. An AI client (a call the MCP server marked, an assistant run) gets `oldValue` and `newValue` null and a `summary` without the values. |
 | `GET /cache/gaps` | read | `scope`, `type`, `empty`, `page`, `pageSize` | What delivered records were built without, most records first. |
 | `POST /cache/prune/preview` | operate | body `scope`, `keepDays`, `versionsKept` | What purging the cache's history, keeping `keepDays` (0 to 36500) and at most `versionsKept` versions (2 to 1000), each the partition's own when left out, would prune: `keepDays`, `versionsKept`, `kept`, `pruned`, `rows`, `summary`. Changes nothing. |
 | `POST /cache/prune` | admin | body `scope`, `keepDays`, `versionsKept` | Purges the cache's history as the preview says, and records the admin and the time on every version it prunes. |

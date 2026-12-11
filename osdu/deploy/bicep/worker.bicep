@@ -49,6 +49,9 @@ param image string
 @description('Name of an existing Key Vault holding the node token and the secrets secretEnv names; the app identity is granted Key Vault Secrets User on it.')
 param keyVaultName string
 
+@description('The vault secrets this app\'s identity may read, each granted Key Vault Secrets User on its own: the ones it reads at start and every one the references it resolves name. [\'*\'] (the default) grants the whole vault, for an app whose flows name secrets nobody lists.')
+param keyVaultSecretNames string[] = ['*']
+
 @description('The control plane base URL the node polls for work over the node protocol (https://<control-plane-fqdn>). Every call is outbound from the node, and the scale rule reads the pool\'s replica target from the same host.')
 param controlPlaneUrl string
 
@@ -61,6 +64,9 @@ param pool string = ''
 
 @description('The private ranges (CIDR, comma separated) the nodes may reach, for an environment integrated into a VNet whose OSDU, storage accounts or proxy resolve to private addresses (SQLFLOW_DELIVERY_PRIVATE_NETWORKS). Empty reaches public addresses only; loopback, link-local and cloud metadata addresses are never reachable.')
 param privateNetworks string = ''
+
+@description('The git hosts besides github.com a git credential may be sent to (SQLFLOW_GIT_CREDENTIAL_HOSTS, comma separated), as the control plane has them: a node checking out the commit a run is pinned to sends the repository\'s credential only there. Empty sends one to github.com alone.')
+param gitCredentialHosts string = ''
 
 @description('Environment variables a node itself reads from the vault, beside its node token: SQLFLOW_CATALOG_DB, the catalog\'s connection, which the node reads and writes the ledger in the `osdu` schema through. Everything a run reads besides is handed to the run by the control plane.')
 param secretEnv secretEnvironmentVariable[] = []
@@ -99,7 +105,13 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
   name: keyVaultName
 }
 
-resource keyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+// Key Vault Secrets User on each secret the app reads, so it reads nothing else of the vault; on the whole vault only
+// when keyVaultSecretNames is ['*']. A secret a person puts in the vault later is granted by name before it exists, and
+// the app reads it once it is there.
+var keyVaultWide = contains(keyVaultSecretNames, '*')
+var keyVaultSecretList = keyVaultWide ? [] : keyVaultSecretNames
+
+resource keyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (keyVaultWide) {
   scope: keyVault
   name: guid(keyVault.id, identity.id, keyVaultSecretsUserRoleId)
   properties: {
@@ -108,6 +120,21 @@ resource keyVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
     principalType: 'ServicePrincipal'
   }
 }
+
+resource keyVaultSecrets 'Microsoft.KeyVault/vaults/secrets@2023-07-01' existing = [for secretName in keyVaultSecretList: {
+  parent: keyVault
+  name: secretName
+}]
+
+resource keyVaultSecretAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (secretName, i) in keyVaultSecretList: {
+  scope: keyVaultSecrets[i]
+  name: guid(keyVault.id, identity.id, keyVaultSecretsUserRoleId, secretName)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUserRoleId)
+    principalId: identity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}]
 
 // Only referenced when acrName is set; the placeholder name is never resolved (ARM evaluates the branch lazily).
 resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' existing = {
@@ -179,6 +206,18 @@ var privateNetworksEnv = empty(privateNetworks) ? [] : [
   {
     name: 'SQLFLOW_DELIVERY_PRIVATE_NETWORKS'
     value: privateNetworks
+  }
+  {
+    name: 'SQLFLOW_ACQUIRE_PRIVATE_NETWORKS'
+    value: privateNetworks
+  }
+]
+
+// The git hosts besides github.com a pinned checkout may send a repository's credential to, as the control plane has them.
+var gitCredentialHostsEnv = empty(gitCredentialHosts) ? [] : [
+  {
+    name: 'SQLFLOW_GIT_CREDENTIAL_HOSTS'
+    value: gitCredentialHosts
   }
 ]
 
@@ -255,7 +294,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
             cpu: json(cpu)
             memory: memory
           }
-          env: concat(baseEnv, privateNetworksEnv, secretEnvVars)
+          env: concat(baseEnv, privateNetworksEnv, gitCredentialHostsEnv, secretEnvVars)
         }
       ]
       scale: {
@@ -279,6 +318,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
   // first. ARM drops the acrPull entry when that resource's condition is false.
   dependsOn: [
     keyVaultAccess
+    keyVaultSecretAccess
     acrPull
   ]
 }
@@ -291,3 +331,6 @@ output identityPrincipalId string = identity.properties.principalId
 
 @description('Name of the node identity: the user to create in each database it uses under Entra authentication (CREATE USER [<name>] FROM EXTERNAL PROVIDER).')
 output identityName string = identity.name
+
+@description('What of the vault the app\'s identity may read: the secrets it is granted one by one, or [\'*\'] for the whole vault.')
+output keyVaultAccess string[] = keyVaultWide ? ['*'] : keyVaultSecretList

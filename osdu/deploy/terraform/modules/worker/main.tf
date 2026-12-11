@@ -46,6 +46,11 @@ locals {
     # The private ranges the delivery engine may connect to; without them it refuses every private address.
     var.private_networks == "" ? [] : [
       { name = "SQLFLOW_DELIVERY_PRIVATE_NETWORKS", value = var.private_networks, secret = null },
+      { name = "SQLFLOW_ACQUIRE_PRIVATE_NETWORKS", value = var.private_networks, secret = null },
+    ],
+    # The git hosts besides github.com a pinned checkout may send a repository's credential to, as the control plane has them.
+    var.git_credential_hosts == "" ? [] : [
+      { name = "SQLFLOW_GIT_CREDENTIAL_HOSTS", value = var.git_credential_hosts, secret = null },
     ],
     # The OSDU module database connection, and any other variable a node itself needs from the vault.
     [for i, entry in var.secret_env : { name = entry.name, value = null, secret = "secret-env-${i}" }],
@@ -59,8 +64,27 @@ resource "azurerm_user_assigned_identity" "this" {
   tags                = var.tags
 }
 
+# Key Vault Secrets User on each secret the app reads, so it reads nothing else of the vault; on the whole vault only
+# when no list is given. A secret a person puts in the vault later is granted by name before it exists, and the app reads
+# it once it is there.
 resource "azurerm_role_assignment" "key_vault_secrets_user" {
+  count = var.key_vault_secret_names == null ? 1 : 0
+
   scope              = var.key_vault_id
+  role_definition_id = "${regex("^/subscriptions/[^/]+", var.key_vault_id)}/providers/Microsoft.Authorization/roleDefinitions/${local.key_vault_secrets_user_role_id}"
+  principal_id       = azurerm_user_assigned_identity.this.principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+moved {
+  from = azurerm_role_assignment.key_vault_secrets_user
+  to   = azurerm_role_assignment.key_vault_secrets_user[0]
+}
+
+resource "azurerm_role_assignment" "key_vault_secret" {
+  for_each = toset(var.key_vault_secret_names == null ? [] : var.key_vault_secret_names)
+
+  scope              = "${var.key_vault_id}/secrets/${each.value}"
   role_definition_id = "${regex("^/subscriptions/[^/]+", var.key_vault_id)}/providers/Microsoft.Authorization/roleDefinitions/${local.key_vault_secrets_user_role_id}"
   principal_id       = azurerm_user_assigned_identity.this.principal_id
   principal_type     = "ServicePrincipal"
@@ -158,6 +182,7 @@ resource "azurerm_container_app" "this" {
   # The app resolves its Key Vault secrets (and pulls the image) at creation, so the role grants must exist first.
   depends_on = [
     azurerm_role_assignment.key_vault_secrets_user,
+    azurerm_role_assignment.key_vault_secret,
     azurerm_role_assignment.acr_pull,
   ]
 

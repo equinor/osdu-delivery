@@ -20,7 +20,15 @@ output "entra_redirect_uri" {
 
 output "entra_assignment_reminder" {
   description = "Next step for owned SSO: assignment is required, so no one can sign in until members are assigned."
-  value       = (var.provision_entra_app && var.azure_ad_allowed_group_object_id == "") ? "Assign a group via azure_ad_allowed_group_object_id (or in the enterprise application) so members can sign in; assignment is required and none are assigned yet." : ""
+  value = (
+    var.provision_entra_app && var.azure_ad_allowed_group_object_id == "" &&
+    length(concat(var.azure_ad_role_group_object_ids.viewer, var.azure_ad_role_group_object_ids.operator, var.azure_ad_role_group_object_ids.admin)) == 0
+  ) ? "Assign groups to the roles via azure_ad_role_group_object_ids (or azure_ad_allowed_group_object_id, or in the enterprise application) so members can sign in; assignment is required and none are assigned yet." : ""
+}
+
+output "entra_app_roles" {
+  description = "The app roles a person is assigned on the registration, by product role, as a token's roles claim carries them; user signs a person in with azure_ad_default_role. Empty when the registration is not provisioned here."
+  value       = var.provision_entra_app ? merge({ user = module.entra_app[0].app_role_value }, module.entra_app[0].product_role_values) : {}
 }
 
 output "osdu_user_rights_consent_reminder" {
@@ -29,8 +37,8 @@ output "osdu_user_rights_consent_reminder" {
 }
 
 output "entra_foreign_tenant_reminder" {
-  description = "Next step for each tenant in azure_ad_additional_allowed_tenant_ids: an admin there must consent to the app and assign the SqlFlow.User role to their own users or groups."
-  value       = (var.provision_entra_app && length(var.azure_ad_additional_allowed_tenant_ids) > 0) ? "For each tenant in azure_ad_additional_allowed_tenant_ids: an admin there must consent to app ${local.effective_entra_client}, then assign the SqlFlow.User role to their own users/groups in their own enterprise application view." : ""
+  description = "Next step for each tenant in azure_ad_additional_allowed_tenant_ids: an admin there must consent to the app and assign its roles (SqlFlow.Viewer, SqlFlow.Operator, SqlFlow.Admin, or SqlFlow.User) to their own users or groups."
+  value       = (var.provision_entra_app && length(var.azure_ad_additional_allowed_tenant_ids) > 0) ? "For each tenant in azure_ad_additional_allowed_tenant_ids: an admin there must consent to app ${local.effective_entra_client}, then assign its roles (SqlFlow.Viewer, SqlFlow.Operator, SqlFlow.Admin, or SqlFlow.User) to their own users/groups in their own enterprise application view." : ""
 }
 
 output "control_plane_base_url" {
@@ -101,6 +109,19 @@ output "github_app_private_key_secret" {
 output "external_trigger_key_secrets" {
   description = "The vault secret each key trigger of external_triggers reads its key from, by trigger, put there by hand: az keyvault secret set --vault-name <key_vault_name> --name <secret> --value sqlft_<at least 32 random letters, digits, - or _>. A GitHub trigger needs none."
   value       = { for name, t in var.external_triggers : name => t.key_secret_name if t.github == null }
+}
+
+output "key_vault_access" {
+  description = "What of the vault each app's identity may read: the secrets it is granted one by one, or [\"*\"] for the whole vault (flow_vault_secrets = [\"*\"]). A secret a flow names directly that is not listed here is refused to the app that reads it: add it to flow_vault_secrets."
+  value = {
+    control_plane = module.control_plane.key_vault_access
+    worker        = module.worker.key_vault_access
+  }
+}
+
+output "private_endpoints" {
+  description = "With private_networking, the private endpoint of each service the estate reaches privately, by service (vault, sql, blob, dfs, ai_foundry); empty otherwise."
+  value       = merge({ for name, endpoint in azurerm_private_endpoint.this : name => endpoint.id }, { for endpoint in azurerm_private_endpoint.ai_foundry : "ai_foundry" => endpoint.id })
 }
 
 output "key_vault_uri" {

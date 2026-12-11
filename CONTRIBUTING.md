@@ -8,7 +8,7 @@ through the real classes, sets out the ledger's rules and the tables behind them
 
 ## Prerequisites
 
-- [.NET 9 SDK](https://dotnet.microsoft.com/download)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download)
 - Node.js 22 or later, for the GUI under `osdu/gui`
 - (For the DB-backed suites) a SQL Server instance you can create a throwaway database on: LocalDB, a
   container, or Azure SQL
@@ -144,11 +144,23 @@ Package versions are managed centrally, in `osdu/Directory.Packages.props` for t
 `sqlflow/Directory.Packages.props` for the vendored ones; project files carry none of their own.
 
 Dependabot (`.github/dependabot.yml`) opens one grouped pull request a week per ecosystem for what OSDU Delivery pins
-itself: the workflows' actions, the OSDU GUI's npm packages, the packages `osdu/Directory.Packages.props` pins, and the
-MCP host's Cargo lock file. It never moves anything in `sqlflow/`, whose pins come with a subtree pull, and its pull
-requests go through CI and review like any other. Dependabot's security updates are a repository setting this
-configuration does not cover; turned on, they would also propose fixes inside `sqlflow/`, and those are taken upstream
-into SQLFlow and arrive with a subtree pull instead.
+itself: the workflows' actions, the OSDU GUI's npm packages, the packages `osdu/Directory.Packages.props` pins, the
+MCP host's Cargo lock file, and the base images of `osdu/deploy/docker/*.Dockerfile` and the compose stack's SQL Server.
+Every action the workflows use is pinned by its commit and every base image by its digest, with the release or tag
+beside it for the reader, so a tag moved upstream changes nothing here until a Dependabot pull request moves the pin; a
+major version of a base image (.NET, Node, SQL Server) is moved by hand. It never moves anything in `sqlflow/`, whose
+pins come with a subtree pull, and its pull requests go through CI and review like any other. Dependabot's security
+updates are a repository setting this configuration does not cover; turned on, they would also propose fixes inside
+`sqlflow/`, and those are taken upstream into SQLFlow and arrive with a subtree pull instead.
+
+CI's **Container images** job scans each image it builds with Trivy, on a pull request that changes what the images are
+built from and on every push to `main`: a vulnerability rated high or critical that has a fixed version fails the job,
+listed with the package and the version that fixes it, and each image's CycloneDX SBOM is kept as the run's
+`container-image-sboms` artifact. A finding is fixed where it comes from: a base image's digest (Dependabot's docker
+pull request, or a newer tag moved by hand) or a package the hosts pin. One that has a fix the images cannot take yet,
+and that someone accepts for a while, goes in a `.trivyignore` at the repository root, which Trivy reads: its id, an
+`exp:<date>` after which it fails the job again, and a comment saying why. A push to `main` whose images fail the scan
+fails CI, so the Deploy workflow does not take it to dev and the images are not published.
 
 A move Dependabot does not make is a deliberate step someone takes and stands behind:
 
@@ -194,10 +206,17 @@ GitHub marks the pull request merged. If `main` moved in the meantime, start the
 4. CI must pass on a branch up to date with `main`. The required checks are CI's jobs: **Conventions** (the
    vendored-SQLFlow guard, no em dash added outside `sqlflow/`, no AI attribution in the commits), **Power BI
    extractor**, **Build and test** (the unit tier: the warning-free build, the tests that need no SQL Server or host,
-   both GUIs, and the MCP server's crates when the pull request changes them), **Container images** (built only when what the images are built from changes; skipped, it counts as
-   passed) and **Terraform checks**. **Full test suite** is not required on a pull request: add the `full-tests` label
-   to run it there. A job's name is its check's name, so renaming
-   a job in `.github/workflows/ci.yml` changes `.github/rulesets/main.json` in the same pull request.
+   both GUIs, and the MCP server's crates when the pull request changes them), **Container images** (the four images
+   built, started where they can start, given a CycloneDX SBOM each and scanned by Trivy, as
+   [Dependencies](#dependencies) says; built only when what the images are built from changes, and skipped, it counts
+   as passed) and **Terraform checks**; CodeQL's three analyses, **CodeQL (csharp)**, **CodeQL
+   (javascript-typescript)** and **CodeQL (rust)** (`.github/workflows/codeql.yml`: the solution built with `-m:1` and
+   analysed, the TypeScript and Rust analysed without a build; its alerts are on the Security tab, and the pull
+   request's code scanning check names those it brings); and **Dependency review**
+   (`.github/workflows/dependency-review.yml`: a pull request that adds or moves a dependency, of any scope, to a
+   version with a high or critical advisory fails). **Full test suite** is not required on a pull request: add the
+   `full-tests` label to run it there. A job's name is its check's name, so renaming a job in a workflow changes
+   `.github/rulesets/main.json` in the same pull request.
 5. One approving review from someone other than the author, with every conversation resolved. A push after the
    approval dismisses it.
 6. The pull request lands with **Rebase and merge**, the only merge method allowed: each commit reaches `main` as
@@ -221,8 +240,9 @@ sample under `osdu/deploy/radix` that a deployer copies into `.github/workflows`
 ## Forks
 
 A fork that builds, tests and deploys with workflows of its own leaves this repository's workflows as they are and
-turns them off with repository variables: `CI_ENABLED` set to `false` skips every job of CI, and the Deploy workflow
-runs only where `DEPLOY_METHOD` is `terraform`, so a fork that leaves it unset deploys nothing.
+turns them off with repository variables: `CI_ENABLED` set to `false` skips every job of CI, CodeQL and Dependency
+review, and the Deploy workflow runs only where `DEPLOY_METHOD` is `terraform`, so a fork that leaves it unset deploys
+nothing.
 
 ```bash
 gh variable set CI_ENABLED --body false --repo <owner>/<fork>
