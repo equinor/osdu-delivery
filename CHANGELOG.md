@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A removal flow's run can change its guard for itself.** A removal that finds more than its guard allows (20% of the
+  keys it compares by default) waits for an approval of the count; to let a large removal through without editing the
+  flow, a `remove` or `plan` run takes `guardPercent` (0 to 100) and `guardRecords` in its payload, the Trigger run
+  dialog's Run settings send them, and a schedule's runs keep the flow's `guard`. Such a run also approves the keys
+  earlier runs held when everything fits under its guard, and the ledger keeps who gave it on the run and each key it let
+  through (`ApprovedBy`). An empty read of the source's keys is held whatever the guard
+  ([a run's own guard](osdu/docs/reference/flow/removal-guard.md#a-runs-own-guard)).
 - **A flow keeps the procedures, functions and views it calls in its repository.** A file flow, an ingestion flow
   and a stored-procedure flow take `sqlModules:`, a list of `.sql` files beside the document, each one procedure,
   function or view (as SQL Server Management Studio scripts it, without its `USE`). Every run keeps them on the
@@ -1990,8 +1997,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an entry such as `../x` landed beside the target folder. A copy flow now fails with `escapes the target root` on any
   target when an archive entry, or a source object's key, would leave it
   ([Copy flow](sqlflow/docs/reference/flow/cpy.md#operations)).
-- **No dependency with a known advisory.** System.Security.Cryptography.Pkcs resolves at 10.0.13, past the .NET denial
-  of service advisories CVE-2026-84008 and CVE-2026-70162, the GUI's dompurify at 3.5.1, past its DOM XSS advisories
+- **No dependency with a known advisory.** The .NET 10 servicing packages resolve at 10.0.16: Microsoft.Extensions.Identity.Core
+  past the ASP.NET Core denial of service advisory GHSA-47j5-f64q-w7xc, System.Text.Json past the .NET denial of service
+  advisory GHSA-jhxf-6qff-p2jg, and System.Security.Cryptography.Pkcs past CVE-2026-84008 and CVE-2026-70162; the GUI's dompurify at 3.5.1, past its DOM XSS advisories
   and the SAFE_FOR_TEMPLATES bypasses GHSA-hrxw-jjj6-2g2j and GHSA-qm7q-q8h9-jg8q, and the VS Code extension bundles
   minimatch 11.0.10, past its globparts denial of service advisory GHSA-g3hv-75wg-m249 and its matcher cache advisory
   GHSA-3924-r96c-gp9w ([The VS Code extension](osdu/docs/reference/guides/vscode.md)).
