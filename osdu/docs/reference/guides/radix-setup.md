@@ -118,10 +118,20 @@ ALTER ROLE db_datareader ADD MEMBER [<worker identity>];
 ALTER ROLE db_datawriter ADD MEMBER [<worker identity>];
 ```
 
+Turn on the server's auditing to a Log Analytics workspace (the server's Auditing page, or a diagnostic setting on its
+`master` database with `SQLSecurityAuditEvents` and the auditing setting's Azure Monitor target) with the action groups
+the Terraform estate sets, so every `UPDATE` and `DELETE` on the ledger is recorded where neither identity reaches
+([the SQL audit](estate-security.md#the-sql-audit-the-control-on-the-ledger)).
+
 ## 4. Key Vault
 
-One vault per environment, named in `radixconfig.yaml` (`<dev key vault>` and so on), with RBAC authorization, both
-identities as `Key Vault Secrets User`, and these secrets:
+One vault per environment, named in `radixconfig.yaml` (`<dev key vault>` and so on), with RBAC authorization, purge
+protection on (except in an environment that is torn down and made again), a diagnostic setting sending its
+`AuditEvent` logs to a Log Analytics workspace, and these secrets, each identity granted `Key Vault Secrets User` on
+the secrets its column names and nothing else of the vault, so a worker never reads `jwt-signing-key` or
+`admin-password` (`az role assignment create --role "Key Vault Secrets User" --assignee <identity> --scope <vault
+resource id>/secrets/<secret>`, once per secret; the controls the Terraform and Bicep estates set are in
+[securing an Azure estate](estate-security.md)):
 
 | Secret | Read by | How | Content |
 | --- | --- | --- | --- |
@@ -196,9 +206,14 @@ identity.
 
 An Entra app registration per environment with a single-page application redirect URI of the GUI's address
 (`https://gui-osdu-delivery-<env>.<zone>`); its client id is `ControlPlane__AzureAd__ClientId`. Sign-in is open to
-the tenant `ControlPlane__AzureAd__AllowedTenantIds__0` names; to limit it to a group, require assignment on the
-registration's enterprise application and assign the group. A first-time user is given the `viewer` role; an admin
-raises it in the GUI.
+the tenant `ControlPlane__AzureAd__AllowedTenantIds__0` names. Give the registration the app roles the Terraform and
+Bicep registrations carry (App roles, Create app role, allowed member types Users/Groups), with these values:
+`SqlFlow.Viewer` (reads everything, changes nothing), `SqlFlow.Operator` (also runs, delivers, releases, reverses and
+removes records, and authors pipelines), `SqlFlow.Admin` (also users, roles, configuration and partitions) and
+`SqlFlow.User` (signs in with the default role, `viewer` unless `ControlPlane__AzureAd__DefaultRole` says otherwise).
+Then turn on Assignment required in the registration's enterprise application and assign each role to its group
+(Users and groups, Add user/group), so nobody outside those groups signs in
+([assigning the Entra app roles](../concepts/authentication-and-identity.md#assigning-the-entra-app-roles)).
 
 ## 8. AI Foundry
 
@@ -230,7 +245,8 @@ address is then expected ([Azure Storage endpoints](../../../../sqlflow/docs/ref
 
 An OSDU, storage account or proxy that resolves to a private address must also be listed in
 `SQLFLOW_DELIVERY_PRIVATE_NETWORKS` (both on the control plane and on the worker); empty, a flow reaches public
-addresses only.
+addresses only. Give `SQLFLOW_ACQUIRE_PRIVATE_NETWORKS` the same ranges on both: it holds the HTTP requests of the
+SQLFlow flows (an api or translation flow, a `dataverse` source) to them.
 
 ## 10. Capacity
 

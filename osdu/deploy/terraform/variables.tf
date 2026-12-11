@@ -29,25 +29,25 @@ variable "tags" {
 # -------------------------------------------------------------------------------------------------------- images ---
 
 variable "image_tag" {
-  description = "The tag of this repository's images in the estate's registry: the commit they were built from, which deploy.ps1 passes (-Infrastructure). Each app's image is <registry>/osdu-delivery-<app>:<image_tag> unless its own image variable names one. An image is set when its app is created; after that deploy.ps1 rolls the apps forward and Terraform leaves the image they serve as it is."
+  description = "The tag of this repository's images in the estate's registry: the commit they were built from, which deploy.ps1 passes (-Infrastructure). Each app's image is <registry>/osdu-delivery-<app>:<image_tag> unless its own image variable names one, as deploy.ps1 -Infrastructure names the digest it built for each app the plan creates. An image is set when its app is created; after that deploy.ps1 rolls the apps forward by digest and Terraform leaves the image they serve as it is."
   type        = string
   default     = ""
 }
 
 variable "control_plane_image" {
-  description = "Container image reference for the control plane, e.g. myregistry.azurecr.io/osdu-delivery-control-plane:<tag>. Empty: <registry>/osdu-delivery-control-plane:<image_tag>."
+  description = "Container image reference for the control plane, by digest (myregistry.azurecr.io/osdu-delivery-control-plane@sha256:<digest>, as deploy.ps1 -Infrastructure passes it) or by tag. Empty: <registry>/osdu-delivery-control-plane:<image_tag>."
   type        = string
   default     = ""
 }
 
 variable "worker_image" {
-  description = "Container image reference for the worker, e.g. myregistry.azurecr.io/osdu-delivery-worker:<tag>. Empty: <registry>/osdu-delivery-worker:<image_tag>."
+  description = "Container image reference for the worker, by digest (myregistry.azurecr.io/osdu-delivery-worker@sha256:<digest>, as deploy.ps1 -Infrastructure passes it) or by tag. Empty: <registry>/osdu-delivery-worker:<image_tag>."
   type        = string
   default     = ""
 }
 
 variable "gui_image" {
-  description = "Container image reference for the GUI, e.g. myregistry.azurecr.io/osdu-delivery-gui:<tag>. Empty: <registry>/osdu-delivery-gui:<image_tag>."
+  description = "Container image reference for the GUI, by digest (myregistry.azurecr.io/osdu-delivery-gui@sha256:<digest>, as deploy.ps1 -Infrastructure passes it) or by tag. Empty: <registry>/osdu-delivery-gui:<image_tag>."
   type        = string
   default     = ""
 }
@@ -59,7 +59,7 @@ variable "mcp_enabled" {
 }
 
 variable "mcp_image" {
-  description = "Container image for the MCP server in HTTP mode, e.g. myregistry.azurecr.io/osdu-delivery-mcp:<tag>. Naming one deploys the MCP server whatever mcp_enabled says; empty with mcp_enabled off skips it, and with it the chat assistant."
+  description = "Container image for the MCP server in HTTP mode, by digest (myregistry.azurecr.io/osdu-delivery-mcp@sha256:<digest>, as deploy.ps1 -Infrastructure passes it) or by tag. Naming one deploys the MCP server whatever mcp_enabled says; empty with mcp_enabled off skips it, and with it the chat assistant."
   type        = string
   default     = ""
 }
@@ -85,9 +85,48 @@ variable "existing_sql_server" {
 }
 
 variable "infrastructure_subnet_id" {
-  description = "Resource id of a VNet subnet to integrate the Container Apps environment into: a workload-profiles environment needs a subnet of at least /27 delegated to Microsoft.App/environments. Empty deploys the environment without VNet integration."
+  description = "Resource id of a VNet subnet to integrate the Container Apps environment into: a workload-profiles environment needs a subnet of at least /27 delegated to Microsoft.App/environments. Empty deploys the environment without VNet integration. Required by private_networking; setting or changing it on an existing estate replaces the environment, and with it every app's address."
   type        = string
   default     = ""
+}
+
+variable "private_networking" {
+  description = <<-EOT
+    Private networking, off by default. On, the estate's data services are reached only over private endpoints in your virtual network, and their public access is off: the SQL server created here (and its AllowAllWindowsAzureIps rule is not made), the vault, a landing account created here (blob and dfs) and the AI Foundry account. The Container Apps environment runs in infrastructure_subnet_id, which must be set, and each app's SQLFLOW_DELIVERY_PRIVATE_NETWORKS takes the private endpoints' subnet. The apps' own ingress stays public: people reach the GUI, and AI Foundry the MCP server. Turning it on for an existing estate replaces the Container Apps environment, and with it every app's address.
+      enabled                      turns it on.
+      private_endpoint_subnet_id   the subnet the private endpoints are placed in, in the same virtual network as infrastructure_subnet_id.
+      deployment_script_subnet_id  the subnet the setup steps run in (osdu/deploy/setup/Setup-Estate.ps1, as deployment scripts in container instances), in the same virtual network: delegated to Microsoft.ContainerInstance/containerGroups, with the Microsoft.Storage service endpoint, and outbound access to Microsoft Entra ID and Azure Resource Manager. Their files live in a storage account created here that only this subnet reaches.
+      private_dns_zone_ids         existing private DNS zones by zone name (privatelink.database.windows.net, privatelink.vaultcore.azure.net, privatelink.blob.core.windows.net, privatelink.dfs.core.windows.net, privatelink.cognitiveservices.azure.com, privatelink.openai.azure.com, privatelink.services.ai.azure.com), for a network whose zones live in a hub; a zone not named is created here and linked to the virtual network.
+      deployer_ip_ranges           public addresses (an address, or a range up to /30) the vault and the landing account still admit: the machine Terraform runs on, which writes the connection strings to the vault and deploy.ps1 reads the admin's password from, when it is not inside the network. Empty: deploy from a runner inside the network.
+  EOT
+  type = object({
+    enabled                     = optional(bool, false)
+    private_endpoint_subnet_id  = optional(string, "")
+    deployment_script_subnet_id = optional(string, "")
+    private_dns_zone_ids        = optional(map(string), {})
+    deployer_ip_ranges          = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for id in [var.private_networking.private_endpoint_subnet_id, var.private_networking.deployment_script_subnet_id] : id == "" || can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+/subnets/[^/]+$", id))])
+    error_message = "private_networking.private_endpoint_subnet_id and deployment_script_subnet_id are subnets' resource ids: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<network>/subnets/<subnet>."
+  }
+
+  validation {
+    condition = alltrue([for name, id in var.private_networking.private_dns_zone_ids : contains([
+      "privatelink.database.windows.net", "privatelink.vaultcore.azure.net", "privatelink.blob.core.windows.net",
+      "privatelink.dfs.core.windows.net", "privatelink.cognitiveservices.azure.com", "privatelink.openai.azure.com",
+      "privatelink.services.ai.azure.com",
+    ], name) && can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/privateDnsZones/[^/]+$", id)) && endswith(lower(id), "/${name}")])
+    error_message = "private_networking.private_dns_zone_ids names each zone by its name (one of the privatelink zones the estate uses) and gives the resource id of the private DNS zone of that name."
+  }
+
+  validation {
+    condition     = alltrue([for range in var.private_networking.deployer_ip_ranges : can(regex("^([0-9]{1,3}\\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|30))?$", range))])
+    error_message = "private_networking.deployer_ip_ranges lists IPv4 addresses, or ranges up to /30 (the storage account takes no /31 or /32)."
+  }
 }
 
 variable "private_networks" {
@@ -152,9 +191,25 @@ variable "provision_entra_app" {
 }
 
 variable "azure_ad_allowed_group_object_id" {
-  description = "Object id of the Entra security group whose members may sign in when provision_entra_app is on. Empty still enforces assignment required, so no one signs in until a group or users are assigned in the enterprise application."
+  description = "Object id of the Entra security group whose members may sign in with the SqlFlow.User role when provision_entra_app is on: the role the control plane gives them is azure_ad_default_role. Name groups for the product roles in azure_ad_role_group_object_ids. With neither, assignment is still required, so no one signs in until a group or users are assigned in the enterprise application."
   type        = string
   default     = ""
+}
+
+variable "azure_ad_role_group_object_ids" {
+  description = "Provisioned app mode only: the Entra security groups (object ids) assigned each product role on the registration, by role: viewer (SqlFlow.Viewer: reads everything, changes nothing), operator (SqlFlow.Operator: also runs, delivers, releases, reverses and removes records, and authors pipelines) and admin (SqlFlow.Admin: also users, roles, configuration and partitions). A member signs in with the role of each group they are in in the token's roles claim, and the control plane takes their role from it. azure_ad_allowed_group_object_id stays beside it: its members sign in with azure_ad_default_role. Groups in this deployment's own tenant only; assigning a group needs Entra ID P1."
+  type = object({
+    viewer   = optional(list(string), [])
+    operator = optional(list(string), [])
+    admin    = optional(list(string), [])
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for id in concat(var.azure_ad_role_group_object_ids.viewer, var.azure_ad_role_group_object_ids.operator, var.azure_ad_role_group_object_ids.admin) : can(regex("^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$", id))])
+    error_message = "Each group in azure_ad_role_group_object_ids is named by its object id, a GUID."
+  }
 }
 
 variable "entra_app_display_name" {
@@ -170,7 +225,7 @@ variable "entra_app_unique_name" {
 }
 
 variable "azure_ad_additional_allowed_tenant_ids" {
-  description = "Provisioned app mode only: further Entra tenant ids, beyond this deployment's own (always trusted), whose users may also sign in. A non-empty list makes the registration multi-tenant; each named tenant's admin must still consent and assign the SqlFlow.User role to their own users."
+  description = "Provisioned app mode only: further Entra tenant ids, beyond this deployment's own (always trusted), whose users may also sign in. A non-empty list makes the registration multi-tenant; each named tenant's admin must still consent and assign the app's roles to their own users."
   type        = list(string)
   default     = []
 }
@@ -263,6 +318,18 @@ variable "osdu_partitions" {
       for name, value in p.properties : !can(regex("(?i)(SECRET|PASSWORD|TOKEN)$|API_?KEY", name)) || can(regex("^\\$\\{(env|keyvault):[^}]+\\}$", trimspace(value)))
     ]]))
     error_message = "A property whose name says it is a secret (ending in SECRET, PASSWORD or TOKEN, or naming an API key) takes a $${keyvault:<vault>/<secret>} reference, never the secret itself."
+  }
+}
+
+variable "flow_vault_secrets" {
+  description = "Further secrets of the estate's vault the flows name directly (a $${keyvault:<vault>/<secret>} reference in a flow, mapping or cache document, or in a property set with sqlflow config), which the control plane and the worker are each granted on its own. Every other secret either app reads is one this configuration names (the connections, each partition's client secret, the repositories' credentials, the GitHub App's key, a reference in properties), and each app is granted those it reads and nothing else of the vault: a worker never reads the JWT signing key or the initial admin's password. [\"*\"] grants both apps the whole vault instead, as before, for an estate whose flows name secrets nobody lists."
+  type        = list(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(var.flow_vault_secrets, "*") ? length(var.flow_vault_secrets) == 1 : alltrue([for name in var.flow_vault_secrets : can(regex("^[0-9A-Za-z-]{1,127}$", name))])
+    error_message = "flow_vault_secrets lists Key Vault secret names (letters, digits and hyphens, at most 127 characters), or is [\"*\"] alone for the whole vault."
   }
 }
 
@@ -449,12 +516,13 @@ variable "environments" {
 }
 
 variable "landing_storage" {
-  description = "The storage account the estate's flows read their source files from: created here (account_name, derived from the resource group when left out) or adopted (existing_account_id), with a container. The worker's identity may read and write it and the control plane's read it, and every run is given its location as reference_name (LANDING_URL: abfss://<container>@<account>.dfs.core.windows.net), which a flow names in its source location ($${env:LANDING_URL}/<folder>). Null gives the estate none."
+  description = "The storage account the estate's flows read their source files from: created here (account_name, derived from the resource group when left out) or adopted (existing_account_id), with a container. The worker's identity may read and write it and the control plane's read it, and every run is given its location as reference_name (LANDING_URL: abfss://<container>@<account>.dfs.core.windows.net), which a flow names in its source location ($${env:LANDING_URL}/<folder>). An account created here keeps a deleted file or container for soft_delete_retention_days (7 by default, 1 to 365) and sends its reads, writes and deletes to the Log Analytics workspace. Null gives the estate none."
   type = object({
-    account_name        = optional(string)
-    existing_account_id = optional(string)
-    container           = optional(string, "landing")
-    reference_name      = optional(string, "LANDING_URL")
+    account_name               = optional(string)
+    existing_account_id        = optional(string)
+    container                  = optional(string, "landing")
+    reference_name             = optional(string, "LANDING_URL")
+    soft_delete_retention_days = optional(number, 7)
   })
   default = null
 
@@ -466,6 +534,11 @@ variable "landing_storage" {
   validation {
     condition     = var.landing_storage == null ? true : can(regex("^[A-Za-z_][A-Za-z0-9_]{0,63}$", var.landing_storage.reference_name))
     error_message = "landing_storage.reference_name is named as a flow spells it in $${env:NAME}."
+  }
+
+  validation {
+    condition     = var.landing_storage == null ? true : (var.landing_storage.soft_delete_retention_days >= 1 && var.landing_storage.soft_delete_retention_days <= 365 && floor(var.landing_storage.soft_delete_retention_days) == var.landing_storage.soft_delete_retention_days)
+    error_message = "landing_storage.soft_delete_retention_days is a whole number of days from 1 to 365."
   }
 }
 
@@ -607,9 +680,20 @@ variable "environment_name" {
 }
 
 variable "log_analytics_name" {
-  description = "Name of the Log Analytics workspace receiving container logs."
+  description = "Name of the Log Analytics workspace receiving the apps' logs and the estate's audit logs: the vault's, the landing storage's, the SQL server's audit and the AI Foundry account's."
   type        = string
   default     = "osdu-delivery-logs"
+}
+
+variable "log_analytics_retention_in_days" {
+  description = "How many days the Log Analytics workspace keeps what it receives, the SQL audit and the vault's audit events among it: 30 (the default) to 730. Set it to the audit retention the estate's owner must meet; a longer retention costs more per GB kept."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.log_analytics_retention_in_days >= 30 && var.log_analytics_retention_in_days <= 730 && floor(var.log_analytics_retention_in_days) == var.log_analytics_retention_in_days
+    error_message = "log_analytics_retention_in_days is a whole number of days from 30 to 730."
+  }
 }
 
 variable "key_vault_name" {
@@ -620,6 +704,23 @@ variable "key_vault_name" {
   validation {
     condition     = var.key_vault_name == null || (length(coalesce(var.key_vault_name, "kv-")) >= 3 && length(coalesce(var.key_vault_name, "kv-")) <= 24)
     error_message = "key_vault_name must be 3 to 24 characters."
+  }
+}
+
+variable "key_vault_purge_protection_enabled" {
+  description = "Turn on the vault's purge protection (the default): a deleted vault or secret is kept for key_vault_soft_delete_retention_days and nobody can purge it before then, not even an owner. Once on, Azure never lets it be turned off again, and a vault deleted with it on keeps its name taken until its retention ends. Off only where an estate is torn down and created again under the same names, as a dev environment is."
+  type        = bool
+  default     = true
+}
+
+variable "key_vault_soft_delete_retention_days" {
+  description = "How many days a deleted vault or secret is kept before it is gone for good: 7 to 90 (the default). Azure takes it when the vault is created and never changes it after, so an estate's vault keeps the value it was created with."
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.key_vault_soft_delete_retention_days >= 7 && var.key_vault_soft_delete_retention_days <= 90 && floor(var.key_vault_soft_delete_retention_days) == var.key_vault_soft_delete_retention_days
+    error_message = "key_vault_soft_delete_retention_days is a whole number of days from 7 to 90."
   }
 }
 

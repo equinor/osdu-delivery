@@ -63,12 +63,14 @@ locals {
   vault_reference = { for name in [local.catalog_connection_secret_name, local.node_token_secret_name] : name => "$${keyvault:${local.key_vault_name}/${name}}" }
 }
 
+# The apps' logs, and the audit logs of the resources this configuration creates (diagnostic logs, below): kept for
+# log_analytics_retention_in_days, where no app identity has any right, so what they record stays out of the apps' reach.
 resource "azurerm_log_analytics_workspace" "this" {
   name                = var.log_analytics_name
   location            = local.location
   resource_group_name = data.azurerm_resource_group.this.name
   sku                 = "PerGB2018"
-  retention_in_days   = 30
+  retention_in_days   = var.log_analytics_retention_in_days
   tags                = var.tags
 }
 
@@ -77,8 +79,9 @@ resource "azurerm_container_app_environment" "this" {
   location                   = local.location
   resource_group_name        = data.azurerm_resource_group.this.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
-  infrastructure_subnet_id   = var.infrastructure_subnet_id == "" ? null : var.infrastructure_subnet_id
-  tags                       = var.tags
+  # Private networking runs the environment in this subnet, where the private endpoints' DNS zones resolve.
+  infrastructure_subnet_id = var.infrastructure_subnet_id == "" ? null : var.infrastructure_subnet_id
+  tags                     = var.tags
 
   # Azure creates every Container Apps environment with workload profiles and this built-in serverless one, which the
   # apps run on; declared, so a plan does not try to take it away.
@@ -88,6 +91,8 @@ resource "azurerm_container_app_environment" "this" {
   }
 }
 
+# Soft delete is always on in Azure; purge protection keeps a deleted secret (or the vault) recoverable for the whole
+# retention, whoever deleted it. Purge protection, once on, cannot be turned off; the retention is fixed at creation.
 resource "azurerm_key_vault" "this" {
   name                       = local.key_vault_name
   location                   = local.location
@@ -95,7 +100,19 @@ resource "azurerm_key_vault" "this" {
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "standard"
   rbac_authorization_enabled = true
+  purge_protection_enabled   = var.key_vault_purge_protection_enabled
+  soft_delete_retention_days = var.key_vault_soft_delete_retention_days
   tags                       = var.tags
+
+  # With private networking the vault answers its private endpoint, and on its public address only the deployer's
+  # addresses; Azure's trusted services keep their access.
+  public_network_access_enabled = !local.private_on || length(var.private_networking.deployer_ip_ranges) > 0
+
+  network_acls {
+    default_action = local.private_on ? "Deny" : "Allow"
+    bypass         = "AzureServices"
+    ip_rules       = local.private_on ? var.private_networking.deployer_ip_ranges : []
+  }
 }
 
 # ------------------------------------------------------------------------------------------------ setup identity ---
@@ -117,41 +134,81 @@ resource "azurerm_role_assignment" "setup_secrets_officer" {
   principal_type       = "ServicePrincipal"
 }
 
+# The setup steps run as deployment scripts: Setup-Estate.ps1 in a container instance, as the setup identity, at every
+# apply. With private networking the container instance runs in deployment_script_subnet_id, which reaches the vault and
+# the SQL server over their private endpoints, and keeps its files in a storage account only that subnet reaches;
+# azurerm cannot place a deployment script in a subnet, so they are written through azapi. The scripts an earlier
+# version wrote through azurerm had other names and expire a day after their last run; the state forgets them.
+locals {
+  setup_script = {
+    azPowerShellVersion = "11.0"
+    scriptContent       = file("${path.module}/../setup/Setup-Estate.ps1")
+    retentionInterval   = "P1D"
+    cleanupPreference   = "OnSuccess"
+    timeout             = "PT30M"
+    # Runs at every apply, so a secret deleted from the vault is generated again and the grants are as this says.
+    forceUpdateTag = plantimestamp()
+  }
+  # Encoded, since the two shapes are different object types that a conditional cannot choose between.
+  setup_script_network = jsondecode(local.private_on ? jsonencode({
+    containerSettings      = { subnetIds = [{ id = var.private_networking.deployment_script_subnet_id }] }
+    storageAccountSettings = { storageAccountName = azurerm_storage_account.setup_scripts[0].name }
+  }) : "{}")
+}
+
+removed {
+  from = azurerm_resource_deployment_script_azure_power_shell.secrets
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = azurerm_resource_deployment_script_azure_power_shell.grants
+  lifecycle {
+    destroy = false
+  }
+}
+
 # The secrets the deployment generates, when the vault does not hold them yet; one it holds is never changed, so a value
 # rotated by hand stays. Run before the apps, which read them when they are created.
-resource "azurerm_resource_deployment_script_azure_power_shell" "secrets" {
-  name                = "osdu-delivery-setup-secrets"
-  resource_group_name = data.azurerm_resource_group.this.name
-  location            = local.location
-  version             = "11.0"
-  retention_interval  = "P1D"
-  cleanup_preference  = "OnSuccess"
-  timeout             = "PT30M"
-  command_line        = "-Step Secrets"
-  script_content      = file("${path.module}/../setup/Setup-Estate.ps1")
-  # Runs at every apply, so a secret deleted from the vault is generated again.
-  force_update_tag = plantimestamp()
-  tags             = var.tags
+resource "azapi_resource" "setup_secrets" {
+  type      = "Microsoft.Resources/deploymentScripts@2023-08-01"
+  name      = "osdu-delivery-estate-secrets"
+  parent_id = data.azurerm_resource_group.this.id
+  location  = local.location
+  tags      = var.tags
 
   identity {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.setup.id]
   }
 
-  environment_variable {
-    name = "SETUP_SPEC"
-    value = jsonencode({
-      vault = local.key_vault_name
-      generated = [
-        { name = local.jwt_signing_key_secret_name, kind = "signing-key" },
-        { name = local.admin_password_secret_name, kind = "password" },
-        { name = local.node_token_secret_name, kind = "node-token" },
-      ]
-      sql = null
+  body = {
+    kind = "AzurePowerShell"
+    properties = merge(local.setup_script, local.setup_script_network, {
+      arguments = "-Step Secrets"
+      environmentVariables = [{
+        name = "SETUP_SPEC"
+        value = jsonencode({
+          vault = local.key_vault_name
+          generated = [
+            { name = local.jwt_signing_key_secret_name, kind = "signing-key" },
+            { name = local.admin_password_secret_name, kind = "password" },
+            { name = local.node_token_secret_name, kind = "node-token" },
+          ]
+          sql = null
+        })
+      }]
     })
   }
 
-  depends_on = [azurerm_role_assignment.setup_secrets_officer]
+  depends_on = [
+    azurerm_role_assignment.setup_secrets_officer,
+    azurerm_role_assignment.setup_script_storage,
+    azurerm_private_endpoint.this,
+    azurerm_private_dns_zone_virtual_network_link.this,
+  ]
 }
 
 # ---------------------------------------------------------------------------------------------------------- SQL ---
@@ -168,7 +225,7 @@ resource "azurerm_mssql_server" "this" {
   administrator_login           = local.sql_entra_auth ? null : var.sql_admin_login
   administrator_login_password  = local.sql_entra_auth ? null : local.sql_admin_password
   minimum_tls_version           = "1.2"
-  public_network_access_enabled = true
+  public_network_access_enabled = !local.private_on
   tags                          = var.tags
 
   dynamic "azuread_administrator" {
@@ -191,10 +248,10 @@ resource "azurerm_mssql_server" "this" {
 }
 
 # 0.0.0.0 is Azure's "allow Azure services" switch: the Container Apps consumption plan and the deployment scripts have
-# no fixed outbound address for a narrower rule. To close the databases to the public internet, run the environment in
-# a VNet and reach SQL over a private endpoint instead (then disable public access and drop this rule).
+# no fixed outbound address for a narrower rule. With private networking the server takes no public traffic at all and
+# the apps reach it over its private endpoint, so the rule is not made (and an earlier one is removed).
 resource "azurerm_mssql_firewall_rule" "allow_azure_services" {
-  count = local.create_sql ? 1 : 0
+  count = local.create_sql && !local.private_on ? 1 : 0
 
   name             = "AllowAllWindowsAzureIps"
   server_id        = azurerm_mssql_server.this[0].id
@@ -343,36 +400,35 @@ locals {
 
 # The grants, inside every deployment, once the apps' identities exist: an app that starts before them retries its first
 # connection until they hold.
-resource "azurerm_resource_deployment_script_azure_power_shell" "grants" {
+resource "azapi_resource" "setup_grants" {
   count = local.grants_here ? 1 : 0
 
-  name                = "osdu-delivery-setup-grants"
-  resource_group_name = data.azurerm_resource_group.this.name
-  location            = local.location
-  version             = "11.0"
-  retention_interval  = "P1D"
-  cleanup_preference  = "OnSuccess"
-  timeout             = "PT30M"
-  command_line        = "-Step Grants"
-  script_content      = file("${path.module}/../setup/Setup-Estate.ps1")
-  # Runs at every apply, so the grants are always as this configuration says.
-  force_update_tag = plantimestamp()
-  tags             = var.tags
+  type      = "Microsoft.Resources/deploymentScripts@2023-08-01"
+  name      = "osdu-delivery-estate-grants"
+  parent_id = data.azurerm_resource_group.this.id
+  location  = local.location
+  tags      = var.tags
 
   identity {
     type         = "UserAssigned"
     identity_ids = [azurerm_user_assigned_identity.setup.id]
   }
 
-  environment_variable {
-    name = "SETUP_SPEC"
-    value = jsonencode({
-      vault     = local.key_vault_name
-      generated = []
-      sql = {
-        server    = local.sql_server_host
-        databases = [for d in local.sql_setup_databases : { name = d.name, users = d.users, statements = d.statements }]
-      }
+  body = {
+    kind = "AzurePowerShell"
+    properties = merge(local.setup_script, local.setup_script_network, {
+      arguments = "-Step Grants"
+      environmentVariables = [{
+        name = "SETUP_SPEC"
+        value = jsonencode({
+          vault     = local.key_vault_name
+          generated = []
+          sql = {
+            server    = local.sql_server_host
+            databases = [for d in local.sql_setup_databases : { name = d.name, users = d.users, statements = d.statements }]
+          }
+        })
+      }]
     })
   }
 
@@ -380,6 +436,9 @@ resource "azurerm_resource_deployment_script_azure_power_shell" "grants" {
     azurerm_mssql_database.catalog,
     azurerm_mssql_database.connection,
     azurerm_mssql_firewall_rule.allow_azure_services,
+    azurerm_role_assignment.setup_script_storage,
+    azurerm_private_endpoint.this,
+    azurerm_private_dns_zone_virtual_network_link.this,
   ]
 }
 
@@ -560,6 +619,29 @@ resource "azurerm_storage_account" "landing" {
   allow_nested_items_to_be_public = false
   default_to_oauth_authentication = true
   tags                            = var.tags
+
+  # With private networking the account answers its blob and dfs private endpoints, and on its public address only the
+  # deployer's addresses (a person uploading source files from outside the network).
+  public_network_access_enabled = !local.private_on || length(var.private_networking.deployer_ip_ranges) > 0
+
+  network_rules {
+    default_action = local.private_on ? "Deny" : "Allow"
+    bypass         = ["AzureServices"]
+    ip_rules       = local.private_on ? var.private_networking.deployer_ip_ranges : []
+  }
+
+  # A file or a container deleted by a flow or a person is kept, and can be undeleted, for the retention. Blob
+  # versioning would keep every overwritten version too, but Azure does not offer it on an account with a hierarchical
+  # namespace, which this one needs for its dfs endpoint; soft delete is what such an account has.
+  blob_properties {
+    delete_retention_policy {
+      days = var.landing_storage.soft_delete_retention_days
+    }
+
+    container_delete_retention_policy {
+      days = var.landing_storage.soft_delete_retention_days
+    }
+  }
 }
 
 resource "azurerm_storage_container" "landing" {
@@ -585,6 +667,280 @@ resource "azurerm_role_assignment" "landing_control_plane" {
   scope                = local.landing_account_id
   role_definition_name = "Storage Blob Data Reader"
   principal_id         = module.control_plane.identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# ------------------------------------------------------------------------------------------------ diagnostic logs ---
+
+# The resources this configuration creates send their audit logs to the estate's Log Analytics workspace, where no app
+# identity has any right: who read, wrote or deleted a secret (the vault's AuditEvent), a landing file (the blob service's
+# reads, writes and deletes, over its blob and dfs endpoints alike), what the AI Foundry account was asked (its audit and
+# request logs), and every change to the databases (the SQL server's audit, below). An adopted landing account and an
+# existing SQL server are their owners' to log.
+locals {
+  diagnostic_setting_name = "osdu-delivery-audit"
+
+  # The SQL server's audit, for every database on it: sign-ins that succeeded and failed, every use of a table's
+  # permission (SCHEMA_OBJECT_ACCESS_GROUP: each SELECT, INSERT, UPDATE, DELETE and EXECUTE, so every UPDATE or DELETE on
+  # the ledger in the osdu schema, whichever identity runs it), every change to a schema object or the database's objects,
+  # and every change to permissions, role membership, principals and ownership. Written by the server to the workspace,
+  # out of reach of the apps' identities: a db_owner can neither read the audit nor turn it off, since server auditing is
+  # set through Azure Resource Manager alone. This is the estate's control against tampering with the ledger; a DENY was
+  # not an option, since the nodes update and delete ledger rows and hold ALTER on the schema.
+  sql_audit_action_groups = [
+    "SUCCESSFUL_DATABASE_AUTHENTICATION_GROUP",
+    "FAILED_DATABASE_AUTHENTICATION_GROUP",
+    "SCHEMA_OBJECT_ACCESS_GROUP",
+    "SCHEMA_OBJECT_CHANGE_GROUP",
+    "DATABASE_OBJECT_CHANGE_GROUP",
+    "DATABASE_PERMISSION_CHANGE_GROUP",
+    "DATABASE_OBJECT_PERMISSION_CHANGE_GROUP",
+    "SCHEMA_OBJECT_PERMISSION_CHANGE_GROUP",
+    "DATABASE_ROLE_MEMBER_CHANGE_GROUP",
+    "DATABASE_PRINCIPAL_CHANGE_GROUP",
+    "DATABASE_PRINCIPAL_IMPERSONATION_GROUP",
+    "DATABASE_OBJECT_OWNERSHIP_CHANGE_GROUP",
+    "SCHEMA_OBJECT_OWNERSHIP_CHANGE_GROUP",
+  ]
+}
+
+resource "azurerm_monitor_diagnostic_setting" "key_vault" {
+  name                       = local.diagnostic_setting_name
+  target_resource_id         = azurerm_key_vault.this.id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+
+  enabled_log {
+    category = "AuditEvent"
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "landing" {
+  count = local.landing_created ? 1 : 0
+
+  name                       = local.diagnostic_setting_name
+  target_resource_id         = "${azurerm_storage_account.landing[0].id}/blobServices/default"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+
+  dynamic "enabled_log" {
+    for_each = ["StorageRead", "StorageWrite", "StorageDelete"]
+    content {
+      category = enabled_log.value
+    }
+  }
+}
+
+resource "azurerm_monitor_diagnostic_setting" "ai_foundry" {
+  count = local.ai_foundry_enabled ? 1 : 0
+
+  name                       = local.diagnostic_setting_name
+  target_resource_id         = module.ai_foundry[0].account_id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+
+  enabled_log {
+    category_group = "allLogs"
+  }
+}
+
+# Server auditing reaches Log Analytics through the master database's diagnostic setting, which must exist before the
+# policy that turns the Azure Monitor target on.
+resource "azurerm_monitor_diagnostic_setting" "sql_audit" {
+  count = local.create_sql ? 1 : 0
+
+  name                       = local.diagnostic_setting_name
+  target_resource_id         = "${azurerm_mssql_server.this[0].id}/databases/master"
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+
+  enabled_log {
+    category = "SQLSecurityAuditEvents"
+  }
+}
+
+resource "azurerm_mssql_server_extended_auditing_policy" "this" {
+  count = local.create_sql ? 1 : 0
+
+  server_id                = azurerm_mssql_server.this[0].id
+  enabled                  = true
+  log_monitoring_enabled   = true
+  audit_actions_and_groups = local.sql_audit_action_groups
+
+  depends_on = [azurerm_monitor_diagnostic_setting.sql_audit]
+}
+
+# ------------------------------------------------------------------------------------------- private networking ---
+
+# With private_networking on, the vault, the SQL server and the landing account created here, and the AI Foundry account,
+# answer only on private endpoints in private_endpoint_subnet_id, each with its private DNS zone (given, or created here
+# and linked to that subnet's network), and the setup steps run in deployment_script_subnet_id. What a variable's own
+# check cannot see is checked here, before anything is written.
+locals {
+  private_on = var.private_networking.enabled
+
+  private_endpoint_subnet_id = var.private_networking.private_endpoint_subnet_id
+  private_network_id         = local.private_on ? regex("^(.+)/subnets/[^/]+$", local.private_endpoint_subnet_id)[0] : ""
+  subnet_network_ids         = [for id in [var.infrastructure_subnet_id, local.private_endpoint_subnet_id, var.private_networking.deployment_script_subnet_id] : lower(regex("^(.*?)(/subnets/[^/]+)?$", id)[0])]
+
+  # The zones of the services the estate reaches privately, by the sub-resource each private endpoint connects to.
+  private_dns_zones = {
+    sql        = ["privatelink.database.windows.net"]
+    vault      = ["privatelink.vaultcore.azure.net"]
+    blob       = ["privatelink.blob.core.windows.net"]
+    dfs        = ["privatelink.dfs.core.windows.net"]
+    ai_foundry = ["privatelink.cognitiveservices.azure.com", "privatelink.openai.azure.com", "privatelink.services.ai.azure.com"]
+  }
+  private_endpoints = local.private_on ? merge(
+    { vault = { resource_id = azurerm_key_vault.this.id, subresource = "vault" } },
+    local.create_sql ? { sql = { resource_id = azurerm_mssql_server.this[0].id, subresource = "sqlServer" } } : {},
+    local.landing_created ? {
+      blob = { resource_id = azurerm_storage_account.landing[0].id, subresource = "blob" }
+      dfs  = { resource_id = azurerm_storage_account.landing[0].id, subresource = "dfs" }
+    } : {},
+  ) : {}
+  ai_foundry_private        = local.private_on && local.ai_foundry_enabled
+  private_dns_zones_needed  = toset(flatten(concat([for name in keys(local.private_endpoints) : local.private_dns_zones[name]], local.ai_foundry_private ? [local.private_dns_zones.ai_foundry] : [])))
+  private_dns_zones_created = setsubtract(local.private_dns_zones_needed, keys(var.private_networking.private_dns_zone_ids))
+  private_dns_zone_ids = merge(
+    { for zone in local.private_dns_zones_created : zone => azurerm_private_dns_zone.this[zone].id },
+    var.private_networking.private_dns_zone_ids,
+  )
+
+  # The apps may reach the private endpoints' addresses: the delivery engine refuses a private address it is not told
+  # about, and the landing account resolves to one of them.
+  private_endpoint_subnet = local.private_on ? data.azapi_resource.private_endpoint_subnet[0].output.properties : null
+  private_endpoint_ranges = local.private_on ? compact(concat(
+    try(length(local.private_endpoint_subnet.addressPrefixes) > 0 ? tolist(local.private_endpoint_subnet.addressPrefixes) : [], []),
+    try(local.private_endpoint_subnet.addressPrefix != null ? [local.private_endpoint_subnet.addressPrefix] : [], []),
+  )) : []
+  app_private_networks = join(",", distinct(compact(concat([for range in split(",", var.private_networks) : trimspace(range)], local.private_endpoint_ranges))))
+}
+
+resource "terraform_data" "private_networking" {
+  lifecycle {
+    precondition {
+      condition     = !local.private_on || (var.infrastructure_subnet_id != "" && local.private_endpoint_subnet_id != "" && var.private_networking.deployment_script_subnet_id != "")
+      error_message = "private_networking.enabled runs the estate in your virtual network: set infrastructure_subnet_id (the Container Apps environment's subnet), private_networking.private_endpoint_subnet_id (the private endpoints') and private_networking.deployment_script_subnet_id (the setup steps')."
+    }
+
+    precondition {
+      condition     = !local.private_on || length(distinct(local.subnet_network_ids)) == 1
+      error_message = "infrastructure_subnet_id, private_networking.private_endpoint_subnet_id and private_networking.deployment_script_subnet_id are subnets of one virtual network, which the private DNS zones are linked to."
+    }
+
+    precondition {
+      condition     = local.private_on || (local.private_endpoint_subnet_id == "" && var.private_networking.deployment_script_subnet_id == "" && length(var.private_networking.private_dns_zone_ids) == 0 && length(var.private_networking.deployer_ip_ranges) == 0)
+      error_message = "private_networking names subnets, zones or deployer addresses, and private_networking.enabled is off: turn it on, or leave them out."
+    }
+  }
+}
+
+# The private endpoints' subnet, read for its address ranges, in whichever subscription its network is.
+data "azapi_resource" "private_endpoint_subnet" {
+  count = local.private_on ? 1 : 0
+
+  type                   = "Microsoft.Network/virtualNetworks/subnets@2024-05-01"
+  resource_id            = local.private_endpoint_subnet_id
+  response_export_values = ["properties.addressPrefix", "properties.addressPrefixes"]
+}
+
+resource "azurerm_private_dns_zone" "this" {
+  for_each = local.private_dns_zones_created
+
+  name                = each.value
+  resource_group_name = data.azurerm_resource_group.this.name
+  tags                = var.tags
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "this" {
+  for_each = local.private_dns_zones_created
+
+  name                  = "osdu-delivery"
+  resource_group_name   = data.azurerm_resource_group.this.name
+  private_dns_zone_name = azurerm_private_dns_zone.this[each.value].name
+  virtual_network_id    = local.private_network_id
+  registration_enabled  = false
+  tags                  = var.tags
+}
+
+resource "azurerm_private_endpoint" "this" {
+  for_each = local.private_endpoints
+
+  name                = "osdu-delivery-${replace(each.key, "_", "-")}-pe"
+  location            = local.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  subnet_id           = local.private_endpoint_subnet_id
+  tags                = var.tags
+
+  private_service_connection {
+    name                           = "osdu-delivery-${replace(each.key, "_", "-")}"
+    private_connection_resource_id = each.value.resource_id
+    subresource_names              = [each.value.subresource]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "default"
+    private_dns_zone_ids = [for zone in local.private_dns_zones[each.key] : local.private_dns_zone_ids[zone]]
+  }
+
+  depends_on = [terraform_data.private_networking]
+}
+
+# The AI Foundry account's private endpoint, apart from the others: the account is created after the apps' identities,
+# which the setup steps come before, so the setup steps cannot wait on it.
+resource "azurerm_private_endpoint" "ai_foundry" {
+  count = local.ai_foundry_private ? 1 : 0
+
+  name                = "osdu-delivery-ai-foundry-pe"
+  location            = local.location
+  resource_group_name = data.azurerm_resource_group.this.name
+  subnet_id           = local.private_endpoint_subnet_id
+  tags                = var.tags
+
+  private_service_connection {
+    name                           = "osdu-delivery-ai-foundry"
+    private_connection_resource_id = module.ai_foundry[0].account_id
+    subresource_names              = ["account"]
+    is_manual_connection           = false
+  }
+
+  private_dns_zone_group {
+    name                 = "default"
+    private_dns_zone_ids = [for zone in local.private_dns_zones.ai_foundry : local.private_dns_zone_ids[zone]]
+  }
+
+  depends_on = [terraform_data.private_networking]
+}
+
+# The setup steps' files, with private networking: a deployment script mounts its file share in its container instance
+# with the account's key, the only way Azure Container Instances mounts one, so this account keeps shared keys on and
+# admits nothing but the setup steps' subnet (and Azure's trusted services). It holds no data of the estate.
+resource "azurerm_storage_account" "setup_scripts" {
+  count = local.private_on ? 1 : 0
+
+  name                            = "osduscripts${substr(local.suffix, 0, 13)}"
+  resource_group_name             = data.azurerm_resource_group.this.name
+  location                        = local.location
+  account_tier                    = "Standard"
+  account_replication_type        = "LRS"
+  account_kind                    = "StorageV2"
+  min_tls_version                 = "TLS1_2"
+  allow_nested_items_to_be_public = false
+  tags                            = var.tags
+
+  network_rules {
+    default_action             = "Deny"
+    bypass                     = ["AzureServices"]
+    virtual_network_subnet_ids = [var.private_networking.deployment_script_subnet_id]
+  }
+
+  depends_on = [terraform_data.private_networking]
+}
+
+resource "azurerm_role_assignment" "setup_script_storage" {
+  count = local.private_on ? 1 : 0
+
+  scope                = azurerm_storage_account.setup_scripts[0].id
+  role_definition_name = "Storage File Data Privileged Contributor"
+  principal_id         = azurerm_user_assigned_identity.setup.principal_id
   principal_type       = "ServicePrincipal"
 }
 
@@ -663,6 +1019,17 @@ locals {
     )
   ) }
 
+  # The hosts besides github.com a git credential may be sent to (SQLFLOW_GIT_CREDENTIAL_HOSTS, on the control plane and the
+  # worker alike): each repository's read with a credential, and the GitHub an App's api_url names, since the App's signed
+  # token goes to its API. A credential goes nowhere else, and to github.com without the setting, so an estate whose
+  # credentialed repositories are all there sets nothing.
+  git_credential_hosts = join(",", sort(distinct([
+    for host in concat(
+      [for name, r in var.repositories : lower(regex("^https://(?:[^@/]+@)?([^/:]+)", r.remote_url)[0]) if local.repository_credential[name] != null],
+      local.github_app_reference == null || try(var.github_app.api_url, null) == null ? [] : [local.github_app_web_host],
+    ) : host if !contains(["github.com", "www.github.com"], host)
+  ])))
+
   # The repositories the control plane syncs, written at its start and kept as configured.
   repository_settings = merge([for name, r in var.repositories : merge(
     {
@@ -720,6 +1087,7 @@ locals {
     local.environment_settings,
     # The node credential the workers present, which the control plane makes the admin's one node-scope token at start.
     { "ControlPlane__Bootstrap__NodeTokenReference" = local.vault_reference[local.node_token_secret_name] },
+    local.git_credential_hosts == "" ? {} : { "SQLFLOW_GIT_CREDENTIAL_HOSTS" = local.git_credential_hosts },
     # Reads of OSDU with each person's own rights, when turned on (osdu_user_rights).
     var.osdu_user_rights.enabled ? { "Osdu__UserRights__Enabled" = "true" } : {},
   )
@@ -729,6 +1097,36 @@ locals {
   worker_secret_env = [
     { name = "SQLFLOW_CATALOG_DB", secret_name = local.catalog_connection_secret_name },
   ]
+
+  # The vault secrets each app reads, so each identity is granted those and nothing else of the vault (Key Vault Secrets
+  # User on each secret). Both read the catalog's connection, the node credential, every SQL connection, each partition's
+  # client secret, the repositories' credentials and the GitHub App's key (a worker checks out the commit a run is pinned
+  # to), and every secret of this vault a property names; only the control plane reads the JWT signing key, the initial
+  # admin's password and the external triggers' keys. A secret the flows name directly is listed in flow_vault_secrets,
+  # and ["*"] there grants the whole vault, as before.
+  vault_reference_pattern = "^\\$\\{keyvault:([^/}]+)/([^/}]+)\\}$"
+  property_vault_secrets = distinct(compact([
+    for value in concat(values(var.properties), flatten([for p in values(var.osdu_partitions) : values(p.properties)])) :
+    can(regex(local.vault_reference_pattern, trimspace(value))) ? (
+      lower(regex(local.vault_reference_pattern, trimspace(value))[0]) == lower(local.key_vault_name) ? regex(local.vault_reference_pattern, trimspace(value))[1] : ""
+    ) : ""
+  ]))
+  shared_vault_secrets = concat(
+    [local.catalog_connection_secret_name, local.node_token_secret_name],
+    values(local.connection_secret_names),
+    values(local.partition_secret_names),
+    [for r in values(var.repositories) : r.credential_secret_name if r.credential_secret_name != null],
+    var.github_app == null ? [] : [var.github_app.private_key_secret_name],
+    local.property_vault_secrets,
+    var.flow_vault_secrets,
+  )
+  vault_wide_access = contains(var.flow_vault_secrets, "*")
+  control_plane_vault_secrets = local.vault_wide_access ? null : sort(distinct(concat(
+    local.shared_vault_secrets,
+    [local.jwt_signing_key_secret_name, local.admin_password_secret_name],
+    [for t in values(var.external_triggers) : t.key_secret_name if t.key_secret_name != null],
+  )))
+  worker_vault_secrets = local.vault_wide_access ? null : sort(distinct(local.shared_vault_secrets))
 }
 
 module "entra_app" {
@@ -739,6 +1137,7 @@ module "entra_app" {
   unique_name             = var.entra_app_unique_name
   redirect_uri            = local.gui_url
   allowed_group_object_id = var.azure_ad_allowed_group_object_id
+  role_group_object_ids   = var.azure_ad_role_group_object_ids
   sign_in_audience        = local.entra_sign_in_audience
 
   # The platform's delegated scope, for reads of OSDU with each person's own rights (osdu_user_rights).
@@ -763,6 +1162,7 @@ module "control_plane" {
 
   catalog_connection_secret_name = local.catalog_connection_secret_name
   jwt_signing_key_secret_name    = local.jwt_signing_key_secret_name
+  key_vault_secret_names         = local.control_plane_vault_secrets
 
   # Compute belongs to the worker app; the API replica does API + scheduler + sync work only.
   worker_enabled = false
@@ -788,7 +1188,7 @@ module "control_plane" {
   acr_login_server = local.acr_login_server
   min_replicas     = var.control_plane_min_replicas
   max_replicas     = var.control_plane_max_replicas
-  private_networks = var.private_networks
+  private_networks = local.app_private_networks
   # The estate's configuration: partitions, the values every run resolves with, repositories, the node credential.
   settings = local.control_plane_settings
   tags     = var.tags
@@ -796,7 +1196,7 @@ module "control_plane" {
   # The app reads the generated secrets and the connections at creation, and migrates the catalog and the OSDU module at
   # startup, retrying until the grants hold.
   depends_on = [
-    azurerm_resource_deployment_script_azure_power_shell.secrets,
+    azapi_resource.setup_secrets,
     azurerm_key_vault_secret.catalog_db,
     azurerm_key_vault_secret.connection,
     azurerm_mssql_database.catalog,
@@ -818,7 +1218,9 @@ module "worker" {
   pool                         = var.worker_pool
   control_plane_url            = local.control_plane_url
   node_token_secret_name       = local.node_token_secret_name
-  private_networks             = var.private_networks
+  key_vault_secret_names       = local.worker_vault_secrets
+  private_networks             = local.app_private_networks
+  git_credential_hosts         = local.git_credential_hosts
   secret_env                   = local.worker_secret_env
   acr_id                       = local.acr_id
   acr_login_server             = local.acr_login_server
@@ -826,7 +1228,7 @@ module "worker" {
   tags                         = var.tags
 
   depends_on = [
-    azurerm_resource_deployment_script_azure_power_shell.secrets,
+    azapi_resource.setup_secrets,
     azurerm_key_vault_secret.catalog_db,
     azurerm_mssql_database.catalog,
     azurerm_mssql_firewall_rule.allow_azure_services,
@@ -883,6 +1285,7 @@ module "ai_foundry" {
   model_sku_name              = var.ai_foundry_model_sku_name
   transcription_model_name    = var.ai_foundry_transcription_model_name
   transcription_model_version = var.ai_foundry_transcription_model_version
+  public_network_access       = !local.private_on
   user_principal_ids          = [module.control_plane.identity_principal_id, module.worker.identity_principal_id]
   agent_principal_ids         = local.chat_assistant_on ? [module.control_plane.identity_principal_id] : []
   tags                        = var.tags

@@ -167,7 +167,7 @@ public sealed class DeliveryAssistantAccessTests
     [InlineData("POST", "/api/v1/delivery/records/" + SomeGuid + "/" + SomeGuid + "/read")]
     [InlineData("GET", "/api/v1/delivery/records/" + SomeGuid + "/" + SomeGuid + "/artifacts")]
     [InlineData("GET", "/api/v1/delivery/records/" + SomeGuid + "/" + SomeGuid + "/enrichments")]
-    // A read route opened to the assistant does not open the operate route beside it, which any signed-in person may take
+    // A read route opened to the assistant does not open the operate route beside it, which an operator may take
     // (syncing the OSDU data definitions).
     [InlineData("POST", "/api/v1/delivery/templates/osdu/sync")]
     public async Task ADelegatedToken_IsRefused_OnEveryOtherDeliveryRoute(string method, string path)
@@ -194,6 +194,51 @@ public sealed class DeliveryAssistantAccessTests
 
         Assert.NotEqual(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.DoesNotContain(AssistantDelegationMiddleware.DeniedTitle, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task EveryEndpointNamedDestructive_IsOneOfTheModules_AndMarked_AndNoOtherIs()
+    {
+        await using var factory = Host();
+        using var client = factory.CreateClient();
+        var delivery = DeliveryEndpoints(Endpoints(factory));
+
+        var names = delivery.Select(Name).ToHashSet(StringComparer.Ordinal);
+        var phantom = DeliveryAssistantAccess.Destructive.Where(name => !names.Contains(name)).ToList();
+        Assert.True(phantom.Count == 0, "Named destructive but no delivery endpoint has the name: " + string.Join(", ", phantom));
+
+        var marked = delivery.Where(e => e.Metadata.GetMetadata<DestructiveEndpoint>() is not null).Select(Name).Order(StringComparer.Ordinal);
+        Assert.Equal(DeliveryAssistantAccess.Destructive.Order(StringComparer.Ordinal), marked);
+    }
+
+    [Theory]
+    [InlineData("/api/v1/delivery/flows/" + SomeGuid + "/records/remove")]
+    [InlineData("/api/v1/delivery/records/" + SomeGuid + "/" + SomeGuid + "/delete")]
+    [InlineData("/api/v1/delivery/flows/" + SomeGuid + "/records/purge")]
+    [InlineData("/api/v1/delivery/flows/" + SomeGuid + "/reverse")]
+    [InlineData("/api/v1/delivery/flows/" + SomeGuid + "/ledger/delete")]
+    [InlineData("/api/v1/delivery/inventories/dev/1/removals")]
+    [InlineData("/api/v1/delivery/inventories/dev/1/restores")]
+    [InlineData("/api/v1/delivery/removals/flows/" + SomeGuid + "/approve")]
+    [InlineData("/api/v1/delivery/ledgers/orphaned/delete")]
+    public async Task AnMcpServersCall_IsRefused_WhereItWouldDestroyWhatRunsWrote_AndAPersonsIsNot(string path)
+    {
+        // A person's own assistant over stdio carries the person's own session; the MCP server marks the call as its own.
+        await using var factory = Host();
+        using var client = factory.CreateClient();
+        var nowUtc = DateTime.UtcNow;
+        var session = factory.Services.GetRequiredService<TokenIssuer>()
+            .Issue("editor-user", ["read", "operate"], nowUtc, "Operator", Guid.NewGuid(), nowUtc).Token;
+
+        using var marked = await SendAsync(client, session, "POST", path, SqlFlow.ControlPlane.Api.AssistantScope.McpValue);
+        using var unmarked = await SendAsync(client, session, "POST", path);
+
+        Assert.Equal(HttpStatusCode.Forbidden, marked.StatusCode);
+        var refusal = await marked.Content.ReadAsStringAsync();
+        Assert.Contains(DestructiveOperations.RefusedTitle, refusal, StringComparison.Ordinal);
+        Assert.Contains("in the GUI or with the sqlflow CLI", refusal, StringComparison.Ordinal);
+        Assert.NotEqual(HttpStatusCode.Unauthorized, unmarked.StatusCode);
+        Assert.DoesNotContain(DestructiveOperations.RefusedTitle, await unmarked.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -261,10 +306,15 @@ public sealed class DeliveryAssistantAccessTests
             TimeSpan.FromMinutes(4),
             DateTime.UtcNow).Token;
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string token, string method, string path)
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, string token, string method, string path, string? marker = null)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (marker is not null)
+        {
+            request.Headers.Add(SqlFlow.ControlPlane.Api.AssistantScope.HeaderName, marker);
+        }
+
         if (method is "POST" or "PUT" or "DELETE")
         {
             request.Content = JsonContent.Create(new { });

@@ -5,6 +5,29 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [1.0.13]
 
+### Access and safety
+
+- **An account deactivated or demoted stops or narrows at once.** Its signed-in pages, the MCP server and the CLI act
+  with the account as it stands at every request, not until the session next renews
+  ([sessions roll](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/concepts/authentication-and-identity.md#sessions-roll-they-do-not-expire-under-the-user)).
+- **A token you make lives at most a year,** unless the control plane allows longer: the Access tokens page starts at
+  90 days and offers no more than allowed, and `sqlflow login --no-expiry` gets the longest allowed
+  ([personal access tokens](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/concepts/authentication-and-identity.md)).
+- **The command line inside runs on .NET 10,** which Microsoft supports with security fixes to November 2028; .NET 9 no
+  longer gets them.
+- **Open Access Audit** opens the Access audit page for an admin: every sign-in, token, device approval and user
+  change, newest first, searchable and filterable
+  ([Access audit](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/concepts/access-audit.md)).
+- **A page offers only what your role allows.** A viewer sees no run, schedule, sync or delivery actions, and with Entra
+  sign-in the role is the app role Entra assigns you
+  ([what each role may do](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/authentication-and-identity.md#what-a-viewer-an-operator-and-an-admin-may-do)).
+- **A chat's agent starts nothing destructive.** The MCP server marks its calls, and a removal, reversal, undo or ledger
+  deletion is refused to it; run those from the GUI or the CLI. A schedule that removes records still fires from the chat
+  ([what an AI client cannot start](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/guides/mcp.md#what-an-ai-client-cannot-start)).
+- **An api flow run from the extension's CLI against a local service needs `SQLFLOW_ACQUIRE_ALLOW_LOOPBACK=true`,** and
+  `verifyTls: false` needs `SQLFLOW_ACQUIRE_ALLOW_INSECURE_TLS=true` on the machine
+  ([acquisition network settings](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/concepts/environment-variables.md#acquisition-network-settings)).
+
 ### Writing documents
 
 - **`sqlModules` is a key the editor knows.** A file, ingestion or stored-procedure flow lists the `.sql` files beside

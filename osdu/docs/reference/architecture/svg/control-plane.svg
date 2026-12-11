@@ -57,7 +57,7 @@
 <rect x="522.0" y="161.0" width="26.0" height="26.0" rx="6.2" fill="#EAF2FB"/>
 <use href="#i-lucide-square-terminal" xlink:href="#i-lucide-square-terminal" x="526.0" y="165.0" width="18.0" height="18.0" color="#2869AA" style="color:#2869AA"/>
 <text x="558.0" y="174.2" font-size="15.0" fill="#FFFFFF" font-weight="bold" text-anchor="start">sqlflow CLI</text>
-<text x="558.0" y="189.4" font-size="11.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">[Container: .NET 9]</text>
+<text x="558.0" y="189.4" font-size="11.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">[Container: .NET 10]</text>
 <text x="558.0" y="210.4" font-size="12.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">Checks, previews, drives.</text>
 </g>
 <a href="mcp-server.svg" xlink:href="mcp-server.svg">
@@ -74,7 +74,7 @@
 <text x="874.7" y="140.6" font-size="10.5" fill="#58A6FF" font-weight="bold" text-anchor="middle">view inside ›</text>
 </g>
 </a>
-<g><title>Microsoft Entra ID: Signs people in to the GUI, the editor and the command line (OpenID Connect) through the app registration&#x27;s one role, SqlFlow.User, with assignment required, and issues the managed identity and client-credential tokens (OAuth 2.0) the services use for Azure and OSDU.</title>
+<g><title>Microsoft Entra ID: Signs people in to the GUI, the editor and the command line (OpenID Connect) through the app registration&#x27;s roles, SqlFlow.Viewer, SqlFlow.Operator and SqlFlow.Admin (and SqlFlow.User, with the default role), with assignment required, and issues the managed identity and client-credential tokens (OAuth 2.0) the services use for Azure and OSDU.</title>
 <rect x="975.0" y="137.0" width="200.0" height="86.0" rx="12" fill="#6B7280" stroke="#8B929D" stroke-width="1.2"/>
 <rect x="987.0" y="154.0" width="26.0" height="26.0" rx="6.2" fill="#EAF2FB"/>
 <use href="#i-lucide-shield-check" xlink:href="#i-lucide-shield-check" x="991.0" y="158.0" width="18.0" height="18.0" color="#4B5563" style="color:#4B5563"/>
@@ -88,7 +88,7 @@
 <rect x="1227.0" y="154.0" width="26.0" height="26.0" rx="6.2" fill="#EAF2FB"/>
 <use href="#i-lucide-cpu" xlink:href="#i-lucide-cpu" x="1231.0" y="158.0" width="18.0" height="18.0" color="#2869AA" style="color:#2869AA"/>
 <text x="1263.0" y="167.2" font-size="15.0" fill="#FFFFFF" font-weight="bold" text-anchor="start">Compute node</text>
-<text x="1263.0" y="182.4" font-size="11.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">[Container: .NET 9 worker]</text>
+<text x="1263.0" y="182.4" font-size="11.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">[Container: .NET 10 worker]</text>
 <text x="1263.0" y="203.4" font-size="12.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">Executes the flows.</text>
 <rect x="1361.7" y="128.0" width="75.3" height="18" rx="9" fill="#0D1117" stroke="#58A6FF" stroke-width="1"/>
 <text x="1399.4" y="140.6" font-size="10.5" fill="#58A6FF" font-weight="bold" text-anchor="middle">view inside ›</text>
@@ -210,7 +210,7 @@
 <text x="978.0" y="806.5" font-size="11.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">[Container: Azure SQL]</text>
 <text x="978.0" y="827.4" font-size="12.0" fill="#E1EEFA" font-weight="normal" text-anchor="start">The catalog and the ledger.</text>
 </g>
-<g><title>Key Vault: osdu-kv-&lt;suffix&gt;, RBAC only. Terraform writes the connection strings (no credential in them); the setup script generates the JWT signing key, the first admin&#x27;s password and the node token when missing; a person puts in each partition&#x27;s client secret and the GitHub App&#x27;s key.</title>
+<g><title>Key Vault: osdu-kv-&lt;suffix&gt;, RBAC only, purge protection on (off in dev), a deleted secret kept 90 days, its audit events sent to Log Analytics. Terraform writes the connection strings (no credential in them); the setup script generates the JWT signing key, the first admin&#x27;s password and the node token when missing; a person puts in each partition&#x27;s client secret and the GitHub App&#x27;s key.</title>
 <rect x="1360.0" y="752.0" width="200.0" height="86.0" rx="12" fill="#161B22" stroke="#484F58" stroke-width="1.2"/>
 <rect x="1372.0" y="769.0" width="26.0" height="26.0" rx="6.2" fill="#DCE3EB"/>
 <use href="#i-azure-key-vault" xlink:href="#i-azure-key-vault" x="1376.0" y="773.0" width="18.0" height="18.0" color="#334155" style="color:#334155"/>

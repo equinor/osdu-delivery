@@ -20,6 +20,8 @@ export interface SessionResponse {
   subject: string;
   role: string;
   scopes: string[];
+  /** Where the account signs in: `local` or `entra`; absent from a control plane that predates it. */
+  provider?: string | null;
 }
 
 export interface TokenResponse {
@@ -38,6 +40,12 @@ export interface AuthProviders {
   local: boolean;
   bootstrap: boolean;
   entra: EntraProviderInfo;
+  /** Who signs in with a password: every local account (`all`), or the administrator's break-glass account alone
+   * (`breakGlass`) while everyone else signs in with Microsoft. Absent from a control plane that predates it: `all`. */
+  localSignIn?: "all" | "breakGlass";
+  /** The longest a personal access token may live, in days (`ControlPlane:Auth:MaxTokenDays`); 0 for no limit. Absent
+   * from a control plane that predates it: no limit. */
+  maxTokenDays?: number;
 }
 
 // ---- Environments -------------------------------------------------------------------------------------------------
@@ -832,6 +840,8 @@ export interface FlowKindOperation {
   description: string;
   /** Whether the operation writes to the flow's target, as opposed to planning or reading only. */
   writesTarget: boolean;
+  /** Whether the operation destroys or reverses what earlier runs wrote; an AI client (an MCP server, the assistant) is refused it. */
+  destructive: boolean;
 }
 
 /** A flow kind a host module registers (GET /api/v1/kinds), with the operations its runs perform. */
@@ -2145,6 +2155,24 @@ export interface Role {
   name: string;
   scopes: string;
   description: string;
+}
+
+/** One event of the access audit: a sign-in, a token, a device approval, a user change or a configured credential. */
+export interface AccessAuditEvent {
+  id: number;
+  occurredUtc: string;
+  /** The action code, such as `signin.failed` (the control plane's `AccessAuditActions`). */
+  action: string;
+  outcome: "succeeded" | "failed";
+  /** Who did it; null when nobody could be named. */
+  actor: string | null;
+  /** What it acted on: an account, a token's id, a credential's prefix, a trigger. */
+  subject: string | null;
+  /** How the actor proved who they are: password, entra, bootstrap, device, pat, session, trigger, configuration. */
+  method: string | null;
+  clientIp: string | null;
+  userAgent: string | null;
+  detail: string | null;
 }
 
 /** Renames a user and rewrites their display name and email; null clears an optional field. */

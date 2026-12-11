@@ -1757,7 +1757,7 @@
       "path": "concepts/authentication-and-identity.md",
       "title": "Who may operate OSDU Delivery: scopes on the delivery routes, and how the ledger names people",
       "type": "concept",
-      "summary": "Which delivery actions any signed-in user can take, which need admin, who can sign in at all, and how the ledger names who acted.",
+      "summary": "Which delivery actions a viewer, an operator and an admin may take, where an Entra user's role comes from, and how the ledger names who acted.",
       "keywords": [
         "authentication",
         "authorization",
@@ -1770,7 +1770,12 @@
         "actor",
         "audit trail",
         "entra app role",
-        "sqlflow.user",
+        "sqlflow.admin",
+        "sqlflow.operator",
+        "sqlflow.viewer",
+        "break-glass",
+        "viewer",
+        "operator",
         "node token",
         "requested by"
       ],
@@ -8474,6 +8479,43 @@
       ]
     },
     {
+      "id": "delivery-guide-estate-security",
+      "corpus": "reference",
+      "path": "guides/estate-security.md",
+      "title": "Securing an Azure estate: audit logs, secrets, storage, private networking and the GUI's headers",
+      "type": "guide",
+      "summary": "An Azure estate's controls: audit logs and the SQL audit on the ledger, the vault, per-secret access, private endpoints, the GUI's security headers.",
+      "keywords": [
+        "security",
+        "audit",
+        "sql auditing",
+        "ledger tampering",
+        "diagnostic settings",
+        "log analytics retention",
+        "key vault purge protection",
+        "soft delete",
+        "landing storage",
+        "private networking",
+        "private endpoints",
+        "content security policy",
+        "security headers"
+      ],
+      "related": [
+        "delivery-guide-deployment",
+        "delivery-c4-deployment-azure",
+        "delivery-concept-ledger",
+        "delivery-concept-authentication-and-identity",
+        "delivery-guide-radix-setup"
+      ],
+      "sourceRefs": [
+        "osdu/deploy/terraform/main.tf",
+        "osdu/deploy/terraform/variables.tf",
+        "osdu/deploy/bicep/main.bicep",
+        "osdu/deploy/docker/nginx.conf",
+        "osdu/deploy/docker/40-runtime-config.sh"
+      ]
+    },
+    {
       "id": "delivery-guide-finding-orphans",
       "corpus": "reference",
       "path": "guides/finding-orphans.md",
@@ -8801,6 +8843,8 @@
         "chat assistant",
         "sqlflow_control_plane_url",
         "operator action",
+        "destructive operation",
+        "mcp surface marker",
         "gui links",
         "osdu id link",
         "explorer link",

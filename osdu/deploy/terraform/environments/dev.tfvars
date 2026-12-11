@@ -17,11 +17,21 @@ tags = {
   environment = "dev"
   product     = "osdu-delivery"
 }
+# Dev is torn down and created again under the same names, which a vault with purge protection on would block for its
+# whole retention: the other environments keep the default, on.
+key_vault_purge_protection_enabled = false
 
 # Sign-in: the registration Terraform creates for this environment, and the group whose members may sign in.
 entra_app_display_name           = "OSDU Delivery (dev)"
 entra_app_unique_name            = "osdu-delivery-dev"
 azure_ad_allowed_group_object_id = "<object id of the group allowed to sign in to dev>"
+# The groups assigned each product role (SqlFlow.Viewer, SqlFlow.Operator, SqlFlow.Admin); the group above signs in with
+# azure_ad_default_role.
+# azure_ad_role_group_object_ids = {
+#   viewer   = ["<object id of the group that reads dev>"]
+#   operator = ["<object id of the group that operates dev>"]
+#   admin    = ["<object id of the group that administers dev>"]
+# }
 # Where the deploying identity may not create app registrations (an organization's tenant often does not allow it), use
 # an existing registration instead, with its redirect URI set to the GUI's address:
 # provision_entra_app         = false

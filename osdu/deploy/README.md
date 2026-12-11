@@ -10,7 +10,15 @@ Three images, built from the OSDU Delivery hosts in `osdu/hosts`:
 
 **All three build from the repository root.** The .NET images publish hosts that reference both `osdu/src` and
 `sqlflow/src`, and the GUI image compiles `osdu/gui` together with the vendored `sqlflow/gui` sources it imports,
-so no image can be built from a narrower context. The root `.dockerignore` keeps the context small.
+so no image can be built from a narrower context. The root `.dockerignore` keeps the context small. Each Dockerfile
+names its base images by tag and pins them by digest (`node:22-alpine@sha256:...`), so a build takes the base image the
+pin names however the tag has moved since; Dependabot's weekly docker pull request moves the digests
+([CONTRIBUTING.md](../../CONTRIBUTING.md#dependencies)).
+
+The GUI image's nginx sends HSTS, `nosniff`, a strict referrer policy, same-origin framing and a
+Content-Security-Policy it writes when the container starts, from `SQLFLOW_API_BASE_URL`, `SQLFLOW_ENTRA_AUTHORITY`
+(`https://login.microsoftonline.com` unless set) and `SQLFLOW_GUI_DESIGN_ORIGINS`
+([the GUI's headers](../docs/reference/guides/estate-security.md#the-guis-headers)).
 
 ```bash
 docker build -f osdu/deploy/docker/control-plane.Dockerfile -t osdu-delivery-control-plane:latest .
@@ -189,15 +197,17 @@ editing a template.
 | `entra-app.bicep` | The Entra app registration users sign in with (app roles, assignment required), when `provisionEntraApp` is on. |
 
 `mcp.bicep` and `ai-foundry.bicep` are SQLFlow's own (`sqlflow/deploy/bicep`), with the MCP server's host allowlist
-added, kept here so the estate deploys from this directory alone.
+and the Foundry account's `publicNetworkAccess` added, kept here so the estate deploys from this directory alone.
 
 ```bash
 az group create -n osdu-delivery -l <region>
 az acr create -g osdu-delivery -n <registry> --sku Basic
-az acr build -r <registry> -t osdu-delivery-control-plane:latest -f osdu/deploy/docker/control-plane.Dockerfile .
-az acr build -r <registry> -t osdu-delivery-worker:latest        -f osdu/deploy/docker/worker.Dockerfile .
-az acr build -r <registry> -t osdu-delivery-gui:latest           -f osdu/deploy/docker/gui.Dockerfile .
-az acr build -r <registry> -t osdu-delivery-mcp:latest           -f osdu/deploy/docker/mcp.Dockerfile .
+tag=$(git rev-parse --short HEAD)
+for app in control-plane worker gui mcp; do
+  az acr build -r <registry> -t osdu-delivery-$app:$tag -f osdu/deploy/docker/$app.Dockerfile .
+done
+# Each app is deployed by the digest its build produced, which no later move of the tag changes.
+digest() { az acr repository show -n <registry> --image "osdu-delivery-$1:$tag" --query digest -o tsv; }
 
 cat > partitions.json <<'EOF'
 [
@@ -218,10 +228,10 @@ EOF
 
 az deployment group create -g osdu-delivery -f osdu/deploy/bicep/main.bicep \
   -p acrName=<registry> \
-     controlPlaneImage=<registry>.azurecr.io/osdu-delivery-control-plane:latest \
-     workerImage=<registry>.azurecr.io/osdu-delivery-worker:latest \
-     guiImage=<registry>.azurecr.io/osdu-delivery-gui:latest \
-     mcpImage=<registry>.azurecr.io/osdu-delivery-mcp:latest \
+     controlPlaneImage=<registry>.azurecr.io/osdu-delivery-control-plane@$(digest control-plane) \
+     workerImage=<registry>.azurecr.io/osdu-delivery-worker@$(digest worker) \
+     guiImage=<registry>.azurecr.io/osdu-delivery-gui@$(digest gui) \
+     mcpImage=<registry>.azurecr.io/osdu-delivery-mcp@$(digest mcp) \
      aiFoundryName=<globally unique name> aiFoundryModelName=<model, e.g. gpt-5.1> \
      osduPartitions=@partitions.json \
      sqlAdmins='[{"name": "<group display name>", "objectId": "<group object id>", "type": "group"}]' \
@@ -240,9 +250,11 @@ az keyvault secret set --vault-name <vault> --name github-app-private-key --file
 
 Leave `mcpImage` and `aiFoundryName` out for an estate without the chat assistant. Every deployment of `main.bicep`
 sets each app's image from its parameters (ARM has no way to leave the image an app serves), so a redeploy names the
-images to run: the ones `deploy.ps1` rolled forward, or `imageTag` with `acrName`. Sign in at the `guiUrl` output as
-`admin`, with the password the deployment generated (`az keyvault secret show --vault-name <vault> --name
-osdu-delivery-admin-password --query value -o tsv`). Point CLI remotes at `controlPlaneBaseUrl`.
+images to run: the digests `deploy.ps1` rolled forward (`az containerapp show -g <group> -n <app> --query
+"properties.template.containers[0].image" -o tsv` reads the one an app serves), or `imageTag` with `acrName`, which
+names the images by tag. Sign in at the `guiUrl` output as `admin`, with the password the deployment generated
+(`az keyvault secret show --vault-name <vault> --name osdu-delivery-admin-password --query value -o tsv`). Point CLI
+remotes at `controlPlaneBaseUrl`.
 
 `osduPartitions` takes at least one partition; with several, exactly one has `"default": true`. Further values a flow
 spells go under a partition's `"properties"` (for example `OSDU_LOGTYPE_ACL_OWNER`). A partition's client secret is
@@ -258,7 +270,8 @@ own identity. How the Kubernetes layout maps onto Container Apps:
   worker) and the node credential as the scaler's credential. Add a pool with another deployment of it
   (`-p name=osdu-delivery-worker-<pool> pool=<pool>`).
 - **Secrets live in Key Vault, read by managed identity**: no secret value appears in the templates, the parameters or
-  app configuration, and the same identities resolve `${keyvault:...}` references at run time
+  app configuration, and the same identities resolve `${keyvault:...}` references at run time, each reading only the
+  secrets it is granted
   (`SQLFLOW_AZURE_AUTH=mi`). Every run is given the values its flows read by the control plane: the metadata database
   as `SQLFLOW_CATALOG_DB`, each of `sqlConnections` by its name, the landing storage as `LANDING_URL`, and
   `properties` (a further value, or a `${keyvault:...}` reference to a secret you put in the vault). A person's reads
@@ -267,6 +280,12 @@ own identity. How the Kubernetes layout maps onto Container Apps:
   Administrator beside Contributor), to write vault secrets (Key Vault Secrets Officer; the vault uses RBAC), and
   Contributor on the resource group, where each deployment script runs in a container instance with a storage account
   of its own.
+- **Who signs in, and with which role**: the registration `entra-app.bicep` provisions requires an app role assignment
+  and carries `SqlFlow.Viewer`, `SqlFlow.Operator` and `SqlFlow.Admin`, which give a person their product role, and
+  `SqlFlow.User`, which signs a person in with `azureAdDefaultRole`. `azureAdRoleGroupObjectIds` assigns each product
+  role to security groups (`{"viewer": [...], "operator": [...], "admin": [...]}`, object ids) and
+  `azureAdAllowedGroupObjectId` assigns `SqlFlow.User`; an administrator can also assign them in the enterprise
+  application ([assigning the Entra app roles](../docs/reference/concepts/authentication-and-identity.md#assigning-the-entra-app-roles)).
 - **SQL signs in with Entra** (`sqlAuthentication=entra`, the default): each app as its own managed identity, every
   connection string with `Authentication=Active Directory Default` and no credential. The server created here is
   administered by the setup identity alone, which grants the apps and `sqlAdmins` (people or groups, by object id)
@@ -281,7 +300,32 @@ own identity. How the Kubernetes layout maps onto Container Apps:
   reach a VNet-only Managed Instance privately. The delivery engine refuses every
   private address it is not told about, so a worker whose OSDU, storage accounts or proxy resolve to private
   addresses (Azure Private Link) needs their ranges in `privateNetworks` (`SQLFLOW_DELIVERY_PRIVATE_NETWORKS`, CIDR
-  ranges, comma separated). Loopback, link-local and cloud metadata addresses stay unreachable whatever it lists.
+  ranges, comma separated), which the apps are also given as SQLFlow's `SQLFLOW_ACQUIRE_PRIVATE_NETWORKS` for the
+  HTTP requests of the SQLFlow flows. Loopback, link-local and cloud metadata addresses stay unreachable whatever it lists.
+- **Each app reads only its own secrets**: each app's identity is granted Key Vault Secrets User on each secret it
+  reads (the connections, the node credential, each partition's client secret, the repositories' credentials and the
+  GitHub App's key, a secret a property names, and for the control plane alone the JWT signing key, the initial
+  admin's password and the triggers' keys), never on the whole vault, so a worker cannot read what signs the control
+  plane's tokens. A secret a flow names directly goes in `flowVaultSecrets`; `["*"]` there grants the whole vault, as
+  before. The `keyVaultAccess` output lists each app's secrets. A Bicep deployment leaves an earlier grant on the whole
+  vault in place: remove it as [Securing an Azure estate](../docs/reference/guides/estate-security.md#who-reads-which-secret)
+  says.
+- **Private networking** (`privateNetworking`, off by default): with `enabled`, a private endpoint subnet and a subnet
+  for the setup steps beside `infrastructureSubnetId`, the vault, the SQL server and landing account created here and
+  the AI Foundry account answer only on private endpoints, their public access off and the SQL server's
+  `AllowAllWindowsAzureIps` rule not made; private DNS zones are created and linked unless `privateDnsZoneIds` names
+  them, and `deployerIpRanges` keeps the vault and the landing account open to the deploying machine. The apps' ingress
+  stays public. A deployment from outside the network cannot read the vault, and turning it on for an existing estate
+  means a new Container Apps environment and new addresses: [private networking](../docs/reference/guides/estate-security.md#private-networking)
+  says what to do.
+- **Audit logs, the vault and soft delete**: the vault, a landing account created here, the SQL server created here (its
+  audit: every sign-in, every use of a table's permission, so every `UPDATE` and `DELETE` on the ledger, and every change
+  to objects and permissions) and the AI Foundry account send their audit logs to the Log Analytics workspace, which
+  keeps them `logAnalyticsRetentionInDays` (30 by default). The vault has purge protection on
+  (`keyVaultPurgeProtectionEnabled`, off only for an environment torn down and made again) and keeps a deleted secret
+  `keyVaultSoftDeleteRetentionDays` (90); a landing account keeps a deleted file or container
+  `softDeleteRetentionDays` (7). What each records, and the queries that read the ledger's changes, are in
+  [Securing an Azure estate](../docs/reference/guides/estate-security.md).
 - **Landing storage**: `landingStorage='{}'` creates an account with a hierarchical namespace, reached by identity
   alone (shared keys off), and its `landing` container; `{"existingAccountId": "<account resource id>",
   "container": "<container>"}` adopts an account and container you have. `referenceName` renames `LANDING_URL`. An
@@ -342,7 +386,9 @@ into an existing resource group. Every `main.bicep` parameter has a variable of 
 
 **The images are this repository's, at `image_tag`.** An app whose image variable is empty takes
 `<registry>/osdu-delivery-<app>:<image_tag>` from the estate's registry, and `mcp_enabled` turns the MCP server on the
-same way. An image is set when its app is created: the apps ignore later image changes, because `deploy.ps1` rolls
+same way. `deploy.ps1 -Infrastructure` names, for each app the plan creates, the digest the build of its image produced
+(`control_plane_image = <registry>/osdu-delivery-control-plane@sha256:...`), unless the environment's file names that
+image itself. An image is set when its app is created: the apps ignore later image changes, because `deploy.ps1` rolls
 them forward (and back) from there, so a later apply never takes an app back to the image it was created with.
 
 **The partitions are `osdu_partitions`**, a map by data-partition-id (`url`, `token_url`, `scope`, `client_id`, the
@@ -372,7 +418,9 @@ or a `.tfvars` file other than an environment's, which holds no secret (`.gitign
 deploying identity needs the same rights as for the Bicep: Contributor on the resource group, create role
 assignments, write vault secrets (Key Vault Secrets Officer), and, with `provision_entra_app`, directory write for the
 app registration (where it may not have it, set `provision_entra_app = false` and `azure_ad_client_id` to an existing
-registration).
+registration, which gets no app role from the deployment: add `SqlFlow.Viewer`, `SqlFlow.Operator` and `SqlFlow.Admin` to
+it and assign them before deploying, or every Entra user signs in as a viewer,
+[a registration the deployment does not create](../docs/reference/concepts/authentication-and-identity.md#a-registration-the-deployment-does-not-create)).
 
 An estate made by an earlier version of this configuration moves to this one with a plain apply: the secrets it wrote
 from variables stay in the vault (the configuration forgets them without deleting them, and the setup step keeps a
@@ -387,7 +435,8 @@ places the whole estate, so pick one SQL may use, or bring an existing server.
 `terraform test` runs `tests/` against mocked providers, so it needs no Azure access: each tier's settings, the
 generated secrets and the grants the setup steps are given, the SQL connections, repositories, landing storage and
 properties every run is given, the assistant and Managed Instance switches, the setup script for an existing server,
-the images at the tag and the image an apply leaves alone, and the refusals (password authentication without a
+the images at the tag and the image an apply leaves alone, the app roles and their groups, the audit logs and what the
+vault and the landing account keep, the secrets each app may read, private networking, and the refusals (password authentication without a
 password, a connection named as an estate database, a literal secret in a property, a repository over plain HTTP, a
 deployment without a partition).
 
@@ -427,6 +476,10 @@ prod files are placeholders: each environment keeps its values this way.
   is reused, so promoting a commit to an environment that shares the registry builds nothing.
 - **Only what changed.** An app is deployed when its build inputs changed since the commit it serves; naming apps
   deploys them anyway.
+- **Deployed by digest.** Each app is rolled forward to `<registry>/osdu-delivery-<app>@sha256:<digest>`: the digest
+  its ACR run recorded for an image it built, or the one the tag names for an image it reused. What runs is what was
+  built, whatever the tag names later. The commit an app serves, which decides what changed, is the registry's tag for
+  that digest; an app still on a tag from before is read by its tag.
 - **Checked and rolled back.** Each app's new revision must serve the new image, healthy, or the app goes back to the
   image it ran, and the script fails.
 - **Committed only.** A deploy, or a plan, from a tree with uncommitted changes in what it builds is refused
@@ -477,7 +530,8 @@ The GitHub environment holds one secret, `TF_VAR_OSDU_PARTITIONS` (the partition
 run that plans and applies the Terraform reads it. A managed identity has no right in
 the directory, so for the Terraform to create the sign-in registration it needs Microsoft Graph's
 `Application.ReadWrite.OwnedBy`, granted by a directory administrator; otherwise the environment uses an existing
-registration (`provision_entra_app = false`).
+registration (`provision_entra_app = false`), given its app roles by hand
+([a registration the deployment does not create](../docs/reference/concepts/authentication-and-identity.md#a-registration-the-deployment-does-not-create)).
 
 ## Kubernetes: `k8s/`
 

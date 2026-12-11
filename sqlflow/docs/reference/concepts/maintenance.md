@@ -111,8 +111,9 @@ keeps and warns when an optional area is ticked, starts a cleanup of each ticked
 to its end ("40 removed"), and a toast says how the whole cleanup ended. Ticking **Keep doing this** first sets the age
 as the limit of the ticked areas, so the automatic cleanup removes what grows older from then on.
 
-Anyone signed in may open the panel and see the counts; cleaning up and setting a limit are an admin's, since what a
-cleanup removes cannot be brought back. Without the admin role the panel says so, and its button stays disabled.
+Anyone signed in reads the measurements. Counting what a cleanup would remove takes the `operate` scope, so a viewer
+sees no **Clean up**; cleaning up and setting a limit are an admin's, since what a cleanup removes cannot be brought
+back. Without the admin role the panel says so, and its button stays disabled.
 
 A limit, once set, shows on the area's sheet with who set it and when; **Remove limit** there takes it off. Its days lie
 between the least and the most the area takes (0 to 36,500 for the run trace), and what the area always keeps (each
@@ -131,8 +132,8 @@ writes to, and two cleanups at once remove each row once.
 
 `ControlPlane:Maintenance:Enabled` (on by default) runs a pass every `ControlPlane:Maintenance:PollSeconds` (3600) on
 every control-plane replica. A pass cleans every area that has a limit, records each cleanup that removed something or
-failed (an hourly pass that finds nothing writes nothing), closes interrupted cleanups, and trims the cleanup log to its
-last year. An area with no limit is never touched, so a pass removes nothing until an admin sets one. With the pass off,
+failed (an hourly pass that finds nothing writes nothing), closes interrupted cleanups, trims the cleanup log to its
+last year, and removes the [access audit](access-audit.md)'s events older than `ControlPlane:AccessAudit:RetentionDays`. An area with no limit is never touched, so a pass removes nothing until an admin sets one. With the pass off,
 data goes only when an admin cleans up an area.
 
 The settings that configured the old run-trace sweep, `ControlPlane:RunTrace:*`, are refused at startup with the name of
@@ -194,6 +195,7 @@ limit.
 | Chat conversations | `ChatConversation`, `ChatMessage`, `ChatDiagram` | Optional | Each person deletes their own; the limit an admin sets (above) |
 | AI contexts and saved answers | `AiContext`, `ColumnPolicy`, `SemanticObject`, `SemanticRelationship`, `SemanticMeasure`, `SemanticLayerSettings`, `SemanticReportSpec`, `SemanticExample` | Keep | Removed by an admin, or with the repository |
 | Users and access tokens | `User`, `Role`, `AccessToken` | Keep | Managed on the Users page |
+| Access audit | `AccessAuditEvent` | Keep | `AccessAudit:RetentionDays` (400) after it happened, by the automatic cleanup ([Access audit](access-audit.md#retention)) |
 | External triggers | `ExternalTrigger` | Keep | Managed on the External triggers page; a configured one is written at every start |
 | Retention settings | `RetentionSetting` | Keep | One row per area |
 | Cleanup log | `MaintenanceCleanup` | Safe to remove | A year after the cleanup |

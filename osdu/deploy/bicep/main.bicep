@@ -235,6 +235,9 @@ type landingStorageOptions = {
 
   @description('The name a flow spells its location by in \${env:NAME}. Default LANDING_URL.')
   referenceName: string?
+
+  @description('How many days an account created here keeps a deleted file or container: 1 to 365. Default 7.')
+  softDeleteRetentionDays: int?
 }
 
 @sealed()
@@ -248,6 +251,19 @@ type environmentLink = {
 
   @description('What it is for, in one line.')
   description: string?
+}
+
+@sealed()
+@description('The Entra security groups assigned each product role on the registration this template provisions, by object id.')
+type entraRoleGroups = {
+  @description('Groups whose members read everything and change nothing: SqlFlow.Viewer.')
+  viewer: string[]?
+
+  @description('Groups whose members also run, deliver, release, reverse and remove records, and author pipelines: SqlFlow.Operator.')
+  operator: string[]?
+
+  @description('Groups whose members also administer users, roles, configuration and partitions: SqlFlow.Admin.')
+  admin: string[]?
 }
 
 @sealed()
@@ -280,6 +296,25 @@ type environmentsOptions = {
 
   @description('Every environment of the estate, this one among them, in the order the title bar\'s menu shows them.')
   links: environmentLink[]?
+}
+
+@sealed()
+@description('Private networking: the estate\'s data services reached over private endpoints in your virtual network, their public access off.')
+type privateNetworkingOptions = {
+  @description('Turns it on. Off by default.')
+  enabled: bool?
+
+  @description('The subnet the private endpoints are placed in, in the same virtual network as infrastructureSubnetId.')
+  privateEndpointSubnetId: string?
+
+  @description('The subnet the setup steps run in, in the same virtual network: delegated to Microsoft.ContainerInstance/containerGroups, with the Microsoft.Storage service endpoint and outbound access to Microsoft Entra ID and Azure Resource Manager.')
+  deploymentScriptSubnetId: string?
+
+  @description('Existing private DNS zones by zone name, for a network whose zones live in a hub; a zone not named is created here and linked to the virtual network.')
+  privateDnsZoneIds: { *: string }?
+
+  @description('Public addresses (an address, or a range up to /30) the vault and the landing account still admit: the machine the deployment or a person\'s upload runs on, when it is not inside the network.')
+  deployerIpRanges: string[]?
 }
 
 @description('What the deployment reports of a partition.')
@@ -332,6 +367,12 @@ func isStorageAccountPath(segments string[]) bool =>
 func namesASecret(name string) bool =>
   endsWith(toUpper(name), 'SECRET') || endsWith(toUpper(name), 'PASSWORD') || endsWith(toUpper(name), 'TOKEN') || contains(toUpper(name), 'APIKEY') || contains(toUpper(name), 'API_KEY')
 
+@description('The secret a whole \${keyvault:<vault>/<secret>} reference into vault names, or an empty string when value is no such reference.')
+func vaultSecretOf(value string, vault string) string =>
+  startsWith(toLower(trim(value)), toLower('\${keyvault:${vault}/')) && endsWith(trim(value), '}') && !contains(substring(trim(value), length('\${keyvault:${vault}/')), '/')
+    ? substring(trim(value), length('\${keyvault:${vault}/'), length(trim(value)) - length('\${keyvault:${vault}/') - 1)
+    : ''
+
 @description('Whether value, trimmed, is one whole \${env:...} or \${keyvault:...} reference.')
 func isWholeReference(value string) bool =>
   ((take(trim(value), 6) == '\${env:' && length(trim(value)) > 7) || (take(trim(value), 11) == '\${keyvault:' && length(trim(value)) > 12)) && indexOf(trim(value), '}') == length(trim(value)) - 1
@@ -381,6 +422,9 @@ param existingSqlServer string = ''
 @description('Resource id of a VNet subnet to integrate the Container Apps environment into: a workload-profiles environment needs a subnet of at least /27 delegated to Microsoft.App/environments. Empty deploys the environment without VNet integration.')
 param infrastructureSubnetId string = ''
 
+@description('Private networking, off by default: { enabled, privateEndpointSubnetId, deploymentScriptSubnetId, privateDnsZoneIds, deployerIpRanges }. On, the estate\'s data services are reached only over private endpoints in your virtual network, and their public access is off: the SQL server created here (and its AllowAllWindowsAzureIps rule is not made), the vault, a landing account created here (blob and dfs) and the AI Foundry account. The Container Apps environment runs in infrastructureSubnetId, which must be set, the setup steps run in deploymentScriptSubnetId with their files in a storage account only that subnet reaches, and each app\'s SQLFLOW_DELIVERY_PRIVATE_NETWORKS takes the private endpoints\' subnet. A zone privateDnsZoneIds does not name is created here and linked to the network. The apps\' own ingress stays public. An environment cannot change its network: turning it on for an existing estate means deleting the Container Apps environment and its apps first, which changes every app\'s address.')
+param privateNetworking privateNetworkingOptions = {}
+
 @description('The private ranges (CIDR, comma separated) the apps may reach: with infrastructureSubnetId set, the VNet ranges an OSDU, a storage account or a proxy behind a private endpoint resolves to. Empty reaches public addresses only.')
 param privateNetworks string = ''
 
@@ -411,8 +455,11 @@ param adminUsername string = 'admin'
 @description('Let this template create and own the Entra app registration users sign in with (App Roles + "Assignment required" baked in, so only assigned group members can sign in), through the Microsoft Graph Bicep extension. On (the default) enables "Sign in with Microsoft" and ignores azureAdAllowedTenantIds/azureAdClientId; the deploying principal then needs directory write (Application Administrator or Application.ReadWrite.All), and assigning a group needs Entra ID P1. Turn off for local-only sign-in, or to point at an externally managed registration via azureAdAllowedTenantIds + azureAdClientId.')
 param provisionEntraApp bool = true
 
-@description('Object id of the Entra security group whose members may sign in when provisionEntraApp is on. Only its members are assigned the app role and can obtain a token. Empty still enforces assignment required, so no one signs in until a group or users are assigned in the enterprise application. Reaches only this app\'s home tenant (subscription().tenantId); a tenant named in azureAdAdditionalAllowedTenantIds assigns its own users itself. Ignored when provisionEntraApp is off.')
+@description('Object id of the Entra security group whose members may sign in with the SqlFlow.User role when provisionEntraApp is on, with the role the control plane gives them, azureAdDefaultRole; name groups for the product roles in azureAdRoleGroupObjectIds. Only the members of an assigned group can obtain a token. Empty still enforces assignment required, so no one signs in until a group or users are assigned in the enterprise application. Reaches only this app\'s home tenant (subscription().tenantId); a tenant named in azureAdAdditionalAllowedTenantIds assigns its own users itself. Ignored when provisionEntraApp is off.')
 param azureAdAllowedGroupObjectId string = ''
+
+@description('PROVISIONED app mode only (provisionEntraApp on): the Entra security groups (object ids) assigned each product role on the registration: { viewer: SqlFlow.Viewer, reads everything and changes nothing; operator: SqlFlow.Operator, also runs, delivers, releases, reverses and removes records, and authors pipelines; admin: SqlFlow.Admin, also users, roles, configuration and partitions }. A member signs in with the role of each group they are in in the token\'s roles claim, and the control plane takes their role from it. azureAdAllowedGroupObjectId stays beside it: its members sign in with azureAdDefaultRole. Groups in this deployment\'s own tenant only; assigning a group needs Entra ID P1.')
+param azureAdRoleGroupObjectIds entraRoleGroups = {}
 
 @description('Display name for the app registration this template creates when provisionEntraApp is on.')
 param entraAppDisplayName string = 'OSDU Delivery'
@@ -420,7 +467,7 @@ param entraAppDisplayName string = 'OSDU Delivery'
 @description('Stable unique name (Graph identity key) for that registration, so redeploys update the same app. Lowercase, no spaces.')
 param entraAppUniqueName string = 'osdu-delivery'
 
-@description('PROVISIONED app mode only (provisionEntraApp on): further Entra tenant (directory) ids, beyond this deployment\'s own home tenant (always trusted), whose users may also sign in. A non-empty list makes the app registration multi-tenant automatically; each named tenant\'s own admin must still consent to the app once and then assign the SqlFlow.User role to their own users/groups (this template has no directory access into a tenant it does not own); see the entraForeignTenantReminder output for that step. Empty keeps the app single-tenant.')
+@description('PROVISIONED app mode only (provisionEntraApp on): further Entra tenant (directory) ids, beyond this deployment\'s own home tenant (always trusted), whose users may also sign in. A non-empty list makes the app registration multi-tenant automatically; each named tenant\'s own admin must still consent to the app once and then assign its roles to their own users/groups (this template has no directory access into a tenant it does not own); see the entraForeignTenantReminder output for that step. Empty keeps the app single-tenant.')
 param azureAdAdditionalAllowedTenantIds string[] = []
 
 @description('EXTERNAL app mode only (provisionEntraApp off): Microsoft Entra tenant (directory) ids allowed for GUI single sign-on, against an app registration you manage yourself. Set together with azureAdClientId to offer "Sign in with Microsoft"; leave empty for local sign-in only. Register the GUI origin (the guiUrl output) as a redirect URI on that SPA registration, and make it multi-tenant yourself if this list has more than one entry.')
@@ -453,6 +500,9 @@ param sqlConnections { *: sqlConnection } = {
 
 @description('SKU name of each database sqlConnections creates, e.g. S1 (ignored when existingSqlServer is set). They carry the record data, so they are sized apart from the metadata.')
 param sqlConnectionSku string = 'S1'
+
+@description('Further secrets of the estate\'s vault the flows name directly (a \${keyvault:<vault>/<secret>} reference in a flow, mapping or cache document, or in a property set with sqlflow config), which the control plane and the worker are each granted on its own. Every other secret either app reads is one this template names (the connections, each partition\'s client secret, the repositories\' credentials, the GitHub App\'s key, a reference in properties), and each app is granted those it reads and nothing else of the vault: a worker never reads the JWT signing key or the initial admin\'s password. [\'*\'] grants both apps the whole vault instead, as before, for an estate whose flows name secrets nobody lists.')
+param flowVaultSecrets string[] = []
 
 @description('The flow repositories the control plane syncs, by name (ControlPlane:Bootstrap:Repositories): { remoteUrl (https), branch (main), syncIntervalSeconds (300, at least 30), autoSync (unset: left to an administrator; false syncs only when a trigger or a person asks), credentialSecretName: for a private remote the vault secret a person puts its token in (a GitHub fine-grained token with read access to the repository\'s contents), credentialUsername where the host needs one, excludedFlowPaths }. The control plane registers them at start and keeps them as configured; nobody registers them by hand.')
 param repositories { *: repository } = {}
@@ -532,13 +582,26 @@ param mcpName string = 'osdu-delivery-mcp'
 @description('Name of the Container Apps managed environment.')
 param environmentName string = 'osdu-delivery-env'
 
-@description('Name of the Log Analytics workspace receiving container logs.')
+@description('Name of the Log Analytics workspace receiving the apps\' logs and the estate\'s audit logs: the vault\'s, the landing storage\'s, the SQL server\'s audit and the AI Foundry account\'s.')
 param logAnalyticsName string = 'osdu-delivery-logs'
+
+@description('How many days the Log Analytics workspace keeps what it receives, the SQL audit and the vault\'s audit events among it: 30 (the default) to 730. Set it to the audit retention the estate\'s owner must meet; a longer retention costs more per GB kept.')
+@minValue(30)
+@maxValue(730)
+param logAnalyticsRetentionInDays int = 30
 
 @minLength(3)
 @maxLength(24)
 @description('Key Vault name (globally unique, 3-24 alphanumerics and hyphens). Defaults to one derived from the resource group.')
 param keyVaultName string = 'osdu-kv-${uniqueString(resourceGroup().id)}'
+
+@description('Turn on the vault\'s purge protection (the default): a deleted vault or secret is kept for keyVaultSoftDeleteRetentionDays and nobody can purge it before then, not even an owner. Once on, Azure never lets it be turned off again, and a vault deleted with it on keeps its name taken until its retention ends. Off only where an estate is torn down and created again under the same names, as a dev environment is.')
+param keyVaultPurgeProtectionEnabled bool = true
+
+@description('How many days a deleted vault or secret is kept before it is gone for good: 7 to 90 (the default). Azure takes it when the vault is created and never changes it after, so an estate\'s vault keeps the value it was created with.')
+@minValue(7)
+@maxValue(90)
+param keyVaultSoftDeleteRetentionDays int = 90
 
 @description('Azure SQL logical server name (globally unique, lowercase). Defaults to one derived from the resource group.')
 param sqlServerName string = 'osdu-sql-${uniqueString(resourceGroup().id)}'
@@ -671,7 +734,9 @@ var landingStorageChecked = landingStorage == null
           ? fail('landingStorage.referenceName is named as a flow spells it in \${env:NAME}: a letter or underscore, then letters, digits and underscores, at most 64 characters.')
           : !empty(landingStorage.?existingAccountId ?? '') && (length(split(landingStorage.?existingAccountId ?? '', '/')) == 9 ? !isStorageAccountPath(split(landingStorage.?existingAccountId ?? '', '/')) : true)
               ? fail('landingStorage.existingAccountId is a storage account\'s resource id: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Storage/storageAccounts/<name>.')
-              : landingStorage
+              : (landingStorage.?softDeleteRetentionDays ?? 7) < 1 || (landingStorage.?softDeleteRetentionDays ?? 7) > 365
+                  ? fail('landingStorage.softDeleteRetentionDays is a whole number of days from 1 to 365.')
+                  : landingStorage
 
 // Reads of OSDU with each person's own rights need a Microsoft sign-in to give the person a token, and a registration
 // provisioned here that lists the platform's scope, which no parameter's own type can say together.
@@ -687,6 +752,42 @@ var osduUserRightsChecked = userRightsConsent && !userRightsPermission
           : userRightsEnabled && provisionEntraApp && !userRightsPermission
               ? fail('osduUserRights.enabled needs the registration this template provisions to list the platform\'s scope: turn osduUserRights.delegatedPermission on (and give consent) first.')
               : osduUserRights
+
+var entraRoleGroupsWithoutGuid = filter(concat(azureAdRoleGroupObjectIds.?viewer ?? [], azureAdRoleGroupObjectIds.?operator ?? [], azureAdRoleGroupObjectIds.?admin ?? []), id => !isGuid(id))
+var entraRoleGroupsChecked = !empty(entraRoleGroupsWithoutGuid)
+  ? fail('Each group in azureAdRoleGroupObjectIds is named by its object id, a GUID. Not so: ${join(entraRoleGroupsWithoutGuid, ', ')}.')
+  : azureAdRoleGroupObjectIds
+var entraRoleGroupCount = length(concat(azureAdRoleGroupObjectIds.?viewer ?? [], azureAdRoleGroupObjectIds.?operator ?? [], azureAdRoleGroupObjectIds.?admin ?? []))
+
+var flowVaultSecretsMisnamed = filter(flowVaultSecrets, name => name != '*' && (length(name) < 1 || length(name) > 127 || !empty(filter(range(0, length(name)), i => !contains('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-', substring(name, i, 1))))))
+var flowVaultSecretsChecked = contains(flowVaultSecrets, '*') && length(flowVaultSecrets) > 1
+  ? fail('flowVaultSecrets is [\'*\'] alone for the whole vault, or lists secret names.')
+  : !empty(flowVaultSecretsMisnamed)
+      ? fail('flowVaultSecrets lists Key Vault secret names: letters, digits and hyphens, at most 127 characters. Not so: ${join(flowVaultSecretsMisnamed, ', ')}.')
+      : flowVaultSecrets
+
+// Private networking runs the estate in one virtual network: three subnets of it, each named.
+var privateOn = privateNetworking.?enabled ?? false
+var privateEndpointSubnetId = privateNetworking.?privateEndpointSubnetId ?? ''
+var deploymentScriptSubnetId = privateNetworking.?deploymentScriptSubnetId ?? ''
+// Read through toObject, so a zone is looked up by a name computed at deployment time.
+var privateDnsZoneIdsGiven = toObject(items(privateNetworking.?privateDnsZoneIds ?? {}), zone => zone.key, zone => zone.value)
+var deployerIpRanges = privateNetworking.?deployerIpRanges ?? []
+var privateSubnetIds = [infrastructureSubnetId, privateEndpointSubnetId, deploymentScriptSubnetId]
+var privateNetworkIds = map(privateSubnetIds, id => toLower(contains(toLower(id), '/subnets/') ? substring(id, 0, lastIndexOf(toLower(id), '/subnets/')) : id))
+var privateNetworkingChecked = privateOn && (empty(infrastructureSubnetId) || empty(privateEndpointSubnetId) || empty(deploymentScriptSubnetId))
+  ? fail('privateNetworking.enabled runs the estate in your virtual network: set infrastructureSubnetId (the Container Apps environment\'s subnet), privateNetworking.privateEndpointSubnetId (the private endpoints\') and privateNetworking.deploymentScriptSubnetId (the setup steps\').')
+  : privateOn && !empty(filter(privateSubnetIds, id => length(split(id, '/')) != 11 || toLower(split(id, '/')[9]) != 'subnets'))
+      ? fail('infrastructureSubnetId, privateNetworking.privateEndpointSubnetId and privateNetworking.deploymentScriptSubnetId are subnets\' resource ids: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<network>/subnets/<subnet>.')
+      : privateOn && length(union(privateNetworkIds, [])) != 1
+          ? fail('infrastructureSubnetId, privateNetworking.privateEndpointSubnetId and privateNetworking.deploymentScriptSubnetId are subnets of one virtual network, which the private DNS zones are linked to.')
+          : !privateOn && (!empty(privateEndpointSubnetId) || !empty(deploymentScriptSubnetId) || !empty(privateDnsZoneIdsGiven) || !empty(deployerIpRanges))
+              ? fail('privateNetworking names subnets, zones or deployer addresses, and privateNetworking.enabled is off: turn it on, or leave them out.')
+              : !empty(filter(items(privateDnsZoneIdsGiven), zone => !contains(flatten(map(items(privateDnsZoneNames), service => service.value)), zone.key) || !endsWith(toLower(zone.value), '/providers/microsoft.network/privatednszones/${zone.key}')))
+                  ? fail('privateNetworking.privateDnsZoneIds names each zone by its name (one of the privatelink zones the estate uses) and gives the resource id of the private DNS zone of that name.')
+                  : !empty(filter(deployerIpRanges, cidr => length(split(first(split(cidr, '/')), '.')) != 4 || !empty(filter(range(0, length(cidr)), i => !contains('0123456789./', substring(cidr, i, 1)))) || (contains(cidr, '/') && !contains(map(range(0, 31), bits => string(bits)), last(split(cidr, '/'))))))
+                      ? fail('privateNetworking.deployerIpRanges lists IPv4 addresses, or ranges up to /30 (the storage account takes no /31 or /32).')
+                      : privateNetworking
 
 // Under password authentication the SQL login signs in, so it needs its password; a server created here would be
 // created without one.
@@ -720,6 +821,8 @@ var chatAssistantEnabled = mcpOn && aiFoundryEnabled && !empty(aiFoundryModelNam
 // wait on (or cycle with) the ai-foundry module, which in turn grants the control plane's identity its role.
 var aiFoundryProjectEndpoint = aiFoundryEnabled ? 'https://${aiFoundryName}.services.ai.azure.com/api/projects/${aiFoundryProjectName}' : ''
 
+// The apps' logs, and the audit logs of the resources this template creates (diagnostic logs, below): kept for
+// logAnalyticsRetentionInDays, where no app identity has any right, so what they record stays out of the apps' reach.
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: logAnalyticsName
   location: location
@@ -728,7 +831,7 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
     sku: {
       name: 'PerGB2018'
     }
-    retentionInDays: 30
+    retentionInDays: logAnalyticsRetentionInDays
   }
 }
 
@@ -757,6 +860,9 @@ resource managedEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
   }
 }
 
+// Soft delete is always on in Azure; purge protection keeps a deleted secret (or the vault) recoverable for the whole
+// retention, whoever deleted it. Purge protection, once on, cannot be turned off (Azure refuses false, so off is left
+// unsaid); the retention is fixed at creation.
 resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
   name: keyVaultName
   location: location
@@ -768,6 +874,18 @@ resource keyVault 'Microsoft.KeyVault/vaults@2023-07-01' = {
       name: 'standard'
     }
     enableRbacAuthorization: true
+    enableSoftDelete: true
+    softDeleteRetentionInDays: keyVaultSoftDeleteRetentionDays
+    enablePurgeProtection: keyVaultPurgeProtectionEnabled ? true : null
+    // With private networking the vault answers its private endpoint, and on its public address only the deployer's
+    // addresses; Azure's trusted services keep their access.
+    publicNetworkAccess: !privateOn || !empty(deployerIpRanges) ? 'Enabled' : 'Disabled'
+    networkAcls: {
+      // Read from the checked options, so the checks above run in every deployment.
+      defaultAction: (privateNetworkingChecked.?enabled ?? false) ? 'Deny' : 'Allow'
+      bypass: 'AzureServices'
+      ipRules: privateOn ? map(deployerIpRanges, cidr => { value: cidr }) : []
+    }
   }
 }
 
@@ -798,8 +916,25 @@ resource setupSecretsOfficer 'Microsoft.Authorization/roleAssignments@2022-04-01
 // The secrets the deployment generates, when the vault does not hold them yet; one it holds is never changed, so a
 // value rotated by hand stays. Run before the apps, which read them when they are created, and at every deployment,
 // so a secret deleted from the vault is generated again. Only the names travel: no generated value leaves the script.
+// With private networking the setup steps run in deploymentScriptSubnetId, which reaches the vault and the SQL server
+// over their private endpoints, and keep their files in a storage account only that subnet reaches.
+var setupScriptNetwork = privateOn
+  ? {
+      containerSettings: {
+        subnetIds: [
+          {
+            id: deploymentScriptSubnetId
+          }
+        ]
+      }
+      storageAccountSettings: {
+        storageAccountName: setupScriptStorageName
+      }
+    }
+  : {}
+
 resource setupSecrets 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
-  name: 'osdu-delivery-setup-secrets'
+  name: 'osdu-delivery-estate-secrets'
   location: location
   tags: tags
   kind: 'AzurePowerShell'
@@ -809,7 +944,7 @@ resource setupSecrets 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
       '${setupIdentity.id}': {}
     }
   }
-  properties: {
+  properties: union(setupScriptNetwork, {
     azPowerShellVersion: '11.0'
     arguments: '-Step Secrets'
     scriptContent: setupScript
@@ -831,9 +966,12 @@ resource setupSecrets 'Microsoft.Resources/deploymentScripts@2023-08-01' = {
     cleanupPreference: 'OnSuccess'
     timeout: 'PT30M'
     forceUpdateTag: forceUpdateTag
-  }
+  })
   dependsOn: [
     setupSecretsOfficer
+    setupScriptStorageAccess
+    privateEndpoints
+    privateDnsZoneLinks
   ]
 }
 
@@ -880,14 +1018,15 @@ resource sqlServer 'Microsoft.Sql/servers@2023-08-01-preview' = if (createSql) {
       : null
     version: '12.0'
     minimalTlsVersion: '1.2'
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: privateOn ? 'Disabled' : 'Enabled'
   }
 }
 
 // 0.0.0.0 is Azure's "allow Azure services" switch: the Container Apps consumption plan and the deployment scripts have
-// no fixed outbound address for a narrower rule. To close the databases to the public internet, run the environment in
-// a VNet and reach SQL over a private endpoint instead (then disable public access and drop this rule).
-resource sqlAllowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (createSql) {
+// no fixed outbound address for a narrower rule. With private networking the server takes no public traffic at all and
+// the apps reach it over its private endpoint, so the rule is not made (a deployment leaves one made earlier, which
+// public access being off makes inert; delete it once with az sql server firewall-rule delete).
+resource sqlAllowAzureServices 'Microsoft.Sql/servers/firewallRules@2023-08-01-preview' = if (createSql && !privateOn) {
   parent: sqlServer
   name: 'AllowAllWindowsAzureIps'
   properties: {
@@ -1071,7 +1210,7 @@ var sqlSetupScript = sqlEntraAuth && !createSql ? '${join(sqlSetupScriptLines, '
 // The grants, inside every deployment, once the apps' identities exist: an app that starts before them retries its
 // first connection until they hold.
 resource setupGrants 'Microsoft.Resources/deploymentScripts@2023-08-01' = if (grantsHere) {
-  name: 'osdu-delivery-setup-grants'
+  name: 'osdu-delivery-estate-grants'
   location: location
   tags: tags
   kind: 'AzurePowerShell'
@@ -1081,7 +1220,7 @@ resource setupGrants 'Microsoft.Resources/deploymentScripts@2023-08-01' = if (gr
       '${setupIdentity.id}': {}
     }
   }
-  properties: {
+  properties: union(setupScriptNetwork, {
     azPowerShellVersion: '11.0'
     arguments: '-Step Grants'
     scriptContent: setupScript
@@ -1106,11 +1245,14 @@ resource setupGrants 'Microsoft.Resources/deploymentScripts@2023-08-01' = if (gr
     cleanupPreference: 'OnSuccess'
     timeout: 'PT30M'
     forceUpdateTag: forceUpdateTag
-  }
+  })
   dependsOn: [
     catalogDatabase
     connectionDatabases
     sqlAllowAzureServices
+    setupScriptStorageAccess
+    privateEndpoints
+    privateDnsZoneLinks
   ]
 }
 
@@ -1185,12 +1327,33 @@ resource landingAccount 'Microsoft.Storage/storageAccounts@2023-05-01' = if (lan
     allowBlobPublicAccess: false
     allowCrossTenantReplication: false
     defaultToOAuthAuthentication: true
+    // With private networking the account answers its blob and dfs private endpoints, and on its public address only
+    // the deployer's addresses (a person uploading source files from outside the network).
+    publicNetworkAccess: !privateOn || !empty(deployerIpRanges) ? 'Enabled' : 'Disabled'
+    networkAcls: {
+      defaultAction: privateOn ? 'Deny' : 'Allow'
+      bypass: 'AzureServices'
+      ipRules: privateOn ? map(deployerIpRanges, cidr => { value: cidr, action: 'Allow' }) : []
+    }
   }
 }
 
+// A file or a container deleted by a flow or a person is kept, and can be undeleted, for the retention. Blob versioning
+// would keep every overwritten version too, but Azure does not offer it on an account with a hierarchical namespace,
+// which this one needs for its dfs endpoint; soft delete is what such an account has.
 resource landingBlobService 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = if (landingCreated) {
   parent: landingAccount
   name: 'default'
+  properties: {
+    deleteRetentionPolicy: {
+      enabled: true
+      days: landingStorageChecked.?softDeleteRetentionDays ?? 7
+    }
+    containerDeleteRetentionPolicy: {
+      enabled: true
+      days: landingStorageChecked.?softDeleteRetentionDays ?? 7
+    }
+  }
 }
 
 resource landingContainerResource 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (landingCreated) {
@@ -1215,6 +1378,294 @@ module landingAccess 'landing-access.bicep' = if (landingEnabled) {
     landingContainerResource
   ]
 }
+
+// --------------------------------------------------------------------------------------------- diagnostic logs ---
+
+// The resources this template creates send their audit logs to the estate's Log Analytics workspace, where no app
+// identity has any right: who read, wrote or deleted a secret (the vault's AuditEvent), a landing file (the blob
+// service's reads, writes and deletes, over its blob and dfs endpoints alike), what the AI Foundry account was asked (its
+// audit and request logs), and every change to the databases (the SQL server's audit, below). An adopted landing account
+// and an existing SQL server are their owners' to log.
+var diagnosticSettingName = 'osdu-delivery-audit'
+
+// The SQL server's audit, for every database on it: sign-ins that succeeded and failed, every use of a table's
+// permission (SCHEMA_OBJECT_ACCESS_GROUP: each SELECT, INSERT, UPDATE, DELETE and EXECUTE, so every UPDATE or DELETE on
+// the ledger in the osdu schema, whichever identity runs it), every change to a schema object or the database's
+// objects, and every change to permissions, role membership, principals and ownership. Written by the server to the
+// workspace, out of reach of the apps' identities: a db_owner can neither read the audit nor turn it off, since server
+// auditing is set through Azure Resource Manager alone. This is the estate's control against tampering with the ledger; a
+// DENY was not an option, since the nodes update and delete ledger rows and hold ALTER on the schema. The same groups as
+// osdu/deploy/terraform/main.tf.
+var sqlAuditActionGroups = [
+  'SUCCESSFUL_DATABASE_AUTHENTICATION_GROUP'
+  'FAILED_DATABASE_AUTHENTICATION_GROUP'
+  'SCHEMA_OBJECT_ACCESS_GROUP'
+  'SCHEMA_OBJECT_CHANGE_GROUP'
+  'DATABASE_OBJECT_CHANGE_GROUP'
+  'DATABASE_PERMISSION_CHANGE_GROUP'
+  'DATABASE_OBJECT_PERMISSION_CHANGE_GROUP'
+  'SCHEMA_OBJECT_PERMISSION_CHANGE_GROUP'
+  'DATABASE_ROLE_MEMBER_CHANGE_GROUP'
+  'DATABASE_PRINCIPAL_CHANGE_GROUP'
+  'DATABASE_PRINCIPAL_IMPERSONATION_GROUP'
+  'DATABASE_OBJECT_OWNERSHIP_CHANGE_GROUP'
+  'SCHEMA_OBJECT_OWNERSHIP_CHANGE_GROUP'
+]
+
+resource keyVaultDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = {
+  scope: keyVault
+  name: diagnosticSettingName
+  properties: {
+    workspaceId: logAnalytics.id
+    logs: [
+      {
+        category: 'AuditEvent'
+        enabled: true
+      }
+    ]
+  }
+}
+
+resource landingDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (landingCreated) {
+  scope: landingBlobService
+  name: diagnosticSettingName
+  properties: {
+    workspaceId: logAnalytics.id
+    logs: [
+      for category in ['StorageRead', 'StorageWrite', 'StorageDelete']: {
+        category: category
+        enabled: true
+      }
+    ]
+  }
+}
+
+// Server auditing reaches Log Analytics through the master database's diagnostic setting, which must exist before the
+// auditing setting that turns the Azure Monitor target on.
+resource sqlMasterDatabase 'Microsoft.Sql/servers/databases@2023-08-01-preview' existing = if (createSql) {
+  parent: sqlServer
+  name: 'master'
+}
+
+resource sqlAuditDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (createSql) {
+  scope: sqlMasterDatabase
+  name: diagnosticSettingName
+  properties: {
+    workspaceId: logAnalytics.id
+    logs: [
+      {
+        category: 'SQLSecurityAuditEvents'
+        enabled: true
+      }
+    ]
+  }
+}
+
+resource sqlAuditing 'Microsoft.Sql/servers/auditingSettings@2023-08-01-preview' = if (createSql) {
+  parent: sqlServer
+  name: 'default'
+  properties: {
+    state: 'Enabled'
+    isAzureMonitorTargetEnabled: true
+    auditActionsAndGroups: sqlAuditActionGroups
+  }
+  dependsOn: [
+    sqlAuditDiagnostics
+  ]
+}
+
+// ---------------------------------------------------------------------------------------------- private networking ---
+
+// With privateNetworking on, the vault, the SQL server and the landing account created here, and the AI Foundry
+// account, answer only on private endpoints in privateEndpointSubnetId, each with its private DNS zone (given, or
+// created here and linked to that subnet's network), and the setup steps run in deploymentScriptSubnetId.
+var privateNetworkId = privateOn ? substring(privateEndpointSubnetId, 0, lastIndexOf(toLower(privateEndpointSubnetId), '/subnets/')) : ''
+
+// The zones of the services the estate reaches privately, by the sub-resource each private endpoint connects to.
+var privateDnsZoneNames = {
+  sql: ['privatelink${environment().suffixes.sqlServerHostname}']
+  vault: ['privatelink.vaultcore.azure.net']
+  blob: ['privatelink.blob.${environment().suffixes.storage}']
+  dfs: ['privatelink.dfs.${environment().suffixes.storage}']
+  aiFoundry: ['privatelink.cognitiveservices.azure.com', 'privatelink.openai.azure.com', 'privatelink.services.ai.azure.com']
+}
+var privateEndpointList = !privateOn
+  ? []
+  : concat(
+      [{ name: 'vault', resourceId: keyVault.id, subresource: 'vault' }],
+      createSql ? [{ name: 'sql', resourceId: sqlServer.id, subresource: 'sqlServer' }] : [],
+      landingCreated
+        ? [
+            { name: 'blob', resourceId: landingAccount.id, subresource: 'blob' }
+            { name: 'dfs', resourceId: landingAccount.id, subresource: 'dfs' }
+          ]
+        : []
+    )
+var aiFoundryPrivate = privateOn && aiFoundryEnabled
+var privateDnsZonesNeeded = union(
+  flatten(map(privateEndpointList, endpoint => privateDnsZoneNames[endpoint.name])),
+  aiFoundryPrivate ? privateDnsZoneNames.aiFoundry : []
+)
+var privateDnsZonesCreated = filter(privateDnsZonesNeeded, zone => !contains(privateDnsZoneIdsGiven, zone))
+var privateDnsZoneIds = toObject(privateDnsZonesNeeded, zone => zone, zone => privateDnsZoneIdsGiven[?zone] ?? resourceId('Microsoft.Network/privateDnsZones', zone))
+
+resource privateDnsZones 'Microsoft.Network/privateDnsZones@2024-06-01' = [for zone in privateDnsZonesCreated: {
+  name: zone
+  location: 'global'
+  tags: tags
+}]
+
+resource privateDnsZoneLinks 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2024-06-01' = [for (zone, i) in privateDnsZonesCreated: {
+  parent: privateDnsZones[i]
+  name: 'osdu-delivery'
+  location: 'global'
+  tags: tags
+  properties: {
+    registrationEnabled: false
+    virtualNetwork: {
+      id: privateNetworkId
+    }
+  }
+}]
+
+resource privateEndpoints 'Microsoft.Network/privateEndpoints@2024-05-01' = [for endpoint in privateEndpointList: {
+  name: 'osdu-delivery-${toLower(endpoint.name)}-pe'
+  location: location
+  tags: tags
+  properties: {
+    subnet: {
+      id: privateNetworkingChecked.?privateEndpointSubnetId ?? ''
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'osdu-delivery-${toLower(endpoint.name)}'
+        properties: {
+          privateLinkServiceId: endpoint.resourceId
+          groupIds: [
+            endpoint.subresource
+          ]
+        }
+      }
+    ]
+  }
+}]
+
+resource privateDnsZoneGroups 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = [for (endpoint, i) in privateEndpointList: {
+  parent: privateEndpoints[i]
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: map(privateDnsZoneNames[endpoint.name], zone => {
+      name: replace(zone, '.', '-')
+      properties: {
+        privateDnsZoneId: privateDnsZoneIds[zone]
+      }
+    })
+  }
+  dependsOn: [
+    privateDnsZones
+  ]
+}]
+
+// The AI Foundry account's private endpoint, apart from the others: the account is created after the apps' identities,
+// which the setup steps come before, so the setup steps cannot wait on it.
+resource aiFoundryPrivateEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = if (aiFoundryPrivate) {
+  name: 'osdu-delivery-ai-foundry-pe'
+  location: location
+  tags: tags
+  properties: {
+    subnet: {
+      id: privateEndpointSubnetId
+    }
+    privateLinkServiceConnections: [
+      {
+        name: 'osdu-delivery-ai-foundry'
+        properties: {
+          privateLinkServiceId: resourceId('Microsoft.CognitiveServices/accounts', aiFoundryName)
+          groupIds: [
+            'account'
+          ]
+        }
+      }
+    ]
+  }
+  dependsOn: [
+    aiFoundry
+  ]
+}
+
+resource aiFoundryPrivateDnsZoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (aiFoundryPrivate) {
+  parent: aiFoundryPrivateEndpoint
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: map(privateDnsZoneNames.aiFoundry, zone => {
+      name: replace(zone, '.', '-')
+      properties: {
+        privateDnsZoneId: privateDnsZoneIds[zone]
+      }
+    })
+  }
+  dependsOn: [
+    privateDnsZones
+  ]
+}
+
+// The setup steps' files, with private networking: a deployment script mounts its file share in its container instance
+// with the account's key, the only way Azure Container Instances mounts one, so this account keeps shared keys on and
+// admits nothing but the setup steps' subnet (and Azure's trusted services). It holds no data of the estate.
+var setupScriptStorageName = 'osduscripts${take(uniqueString(resourceGroup().id), 13)}'
+
+resource setupScriptStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (privateOn) {
+  name: setupScriptStorageName
+  location: location
+  tags: tags
+  kind: 'StorageV2'
+  sku: {
+    name: 'Standard_LRS'
+  }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: true
+    networkAcls: {
+      defaultAction: 'Deny'
+      bypass: 'AzureServices'
+      virtualNetworkRules: [
+        {
+          id: deploymentScriptSubnetId
+          action: 'Allow'
+        }
+      ]
+    }
+  }
+}
+
+// The Storage File Data Privileged Contributor built-in role.
+var storageFileDataPrivilegedContributorRoleId = '69566ab7-960f-475b-8e7c-b3118f30c6bd'
+
+resource setupScriptStorageAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (privateOn) {
+  scope: setupScriptStorage
+  name: guid(setupScriptStorage.id, setupIdentity.id, storageFileDataPrivilegedContributorRoleId)
+  properties: {
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageFileDataPrivilegedContributorRoleId)
+    principalId: setupIdentity.properties.principalId
+    principalType: 'ServicePrincipal'
+  }
+}
+
+// The private endpoints' subnet, read for its address ranges, in whichever subscription and group its network is: the
+// delivery engine refuses a private address it is not told about, and the landing account resolves to one of them.
+var privateEndpointSubnetPath = split(privateOn ? privateEndpointSubnetId : '/subscriptions/${subscription().subscriptionId}/resourceGroups/${resourceGroup().name}/providers/Microsoft.Network/virtualNetworks/none/subnets/none', '/')
+
+resource privateEndpointSubnet 'Microsoft.Network/virtualNetworks/subnets@2024-05-01' existing = if (privateOn) {
+  scope: resourceGroup(privateEndpointSubnetPath[2], privateEndpointSubnetPath[4])
+  name: '${privateEndpointSubnetPath[8]}/${privateEndpointSubnetPath[10]}'
+}
+
+var privateEndpointRanges = privateOn
+  ? (privateEndpointSubnet!.properties.?addressPrefixes ?? [privateEndpointSubnet!.properties.?addressPrefix ?? ''])
+  : []
+var appPrivateNetworks = join(filter(union(map(split(privateNetworks, ','), cidr => trim(cidr)), privateEndpointRanges), cidr => !empty(cidr)), ',')
 
 // -------------------------------------------------------------------------------------------------------- apps ---
 
@@ -1280,6 +1731,15 @@ var repositoryCredentials = toObject(items(repositoriesChecked), r => r.key, r =
   : (!empty(githubAppReference) && (r.value.?useGitHubApp ?? true) && (remoteHost(r.value.remoteUrl) == githubAppWebHost || remoteHost(r.value.remoteUrl) == 'www.${githubAppWebHost}'))
       ? githubAppReference
       : '')
+
+// The hosts besides github.com a git credential may be sent to (SQLFLOW_GIT_CREDENTIAL_HOSTS, on the control plane and the
+// worker alike): each repository's read with a credential, and the GitHub the App's apiUrl names, since the App's signed
+// token goes to its API. A credential goes nowhere else, and to github.com without the setting, so an estate whose
+// credentialed repositories are all there sets nothing.
+var gitCredentialHosts = join(sort(filter(union(
+  map(filter(items(repositoriesChecked), r => !empty(repositoryCredentials[r.key])), r => remoteHost(r.value.remoteUrl)),
+  empty(githubAppReference) || empty(githubAppApiUrl) ? [] : [githubAppWebHost]
+), host => host != 'github.com' && host != 'www.github.com'), (a, b) => a < b), ',')
 
 // The repositories the control plane syncs, written at its start and kept as configured.
 var repositorySettings = reduce(map(items(repositoriesChecked), r => union(
@@ -1350,9 +1810,37 @@ var controlPlaneSettings = union(
   {
     ControlPlane__Bootstrap__NodeTokenReference: vaultReference(keyVaultName, nodeTokenSecretName)
   },
+  empty(gitCredentialHosts) ? {} : { SQLFLOW_GIT_CREDENTIAL_HOSTS: gitCredentialHosts },
   // Reads of OSDU with each person's own rights, when turned on (osduUserRights).
   (osduUserRightsChecked.?enabled ?? false) ? { Osdu__UserRights__Enabled: 'true' } : {}
 )
+
+// The vault secrets each app reads, so each identity is granted those and nothing else of the vault (Key Vault Secrets
+// User on each secret). Both read the catalog's connection, the node credential, every SQL connection, each
+// partition's client secret, the repositories' credentials and the GitHub App's key (a worker checks out the commit a
+// run is pinned to), and every secret of this vault a property names; only the control plane reads the JWT signing key,
+// the initial admin's password and the external triggers' keys. A secret the flows name directly is listed in
+// flowVaultSecrets, and ['*'] there grants the whole vault, as before. The same lists as osdu/deploy/terraform.
+var propertyVaultSecrets = filter(map(
+  concat(map(items(propertiesChecked), property => property.value), flatten(map(osduPartitionsChecked, p => map(items(p.?properties ?? {}), property => property.value)))),
+  value => vaultSecretOf(value, keyVaultName)
+), name => !empty(name))
+var sharedVaultSecrets = concat(
+  [catalogConnectionSecretName, nodeTokenSecretName],
+  map(sqlConnectionList, c => c.secretName),
+  map(osduPartitionsChecked, p => osduPartitionSecretNames[p.id]),
+  map(filter(items(repositoriesChecked), r => !empty(r.value.?credentialSecretName ?? '')), r => r.value.?credentialSecretName ?? ''),
+  githubAppChecked == null ? [] : [githubAppChecked.?privateKeySecretName ?? ''],
+  propertyVaultSecrets,
+  flowVaultSecretsChecked
+)
+var vaultWideAccess = contains(flowVaultSecretsChecked, '*')
+var controlPlaneVaultSecrets = vaultWideAccess ? ['*'] : sort(union(
+  sharedVaultSecrets,
+  [jwtSigningKeySecretName, adminPasswordSecretName],
+  map(filter(items(externalTriggersChecked), t => t.value.?gitHub == null), t => t.value.?keySecretName ?? '')
+), (a, b) => a < b)
+var workerVaultSecrets = vaultWideAccess ? ['*'] : sort(union(sharedVaultSecrets, []), (a, b) => a < b)
 
 // The Entra app users sign in with: created and owned here (App Roles + assignment required) when
 // provisionEntraApp is on, otherwise an externally managed registration referenced by the azureAd* params.
@@ -1364,6 +1852,7 @@ module entraApp 'entra-app.bicep' = if (provisionEntraApp) {
     uniqueName: entraAppUniqueName
     redirectUri: guiUrl
     allowedGroupObjectId: azureAdAllowedGroupObjectId
+    roleGroupObjectIds: entraRoleGroupsChecked
     signInAudience: entraSignInAudience
     // The platform's delegated scope, for reads of OSDU with each person's own rights (osduUserRights).
     delegatedApiAppId: (osduUserRightsChecked.?delegatedPermission ?? false) ? (osduUserRights.?apiApplicationId ?? 'bd0c9d90-89ad-4bb3-97bc-d787b9f69cdc') : ''
@@ -1391,6 +1880,7 @@ module controlPlane 'control-plane.bicep' = {
     keyVaultName: keyVault.name
     catalogConnectionSecretName: catalogConnectionSecretName
     jwtSigningKeySecretName: jwtSigningKeySecretName
+    keyVaultSecretNames: controlPlaneVaultSecrets
     // Compute belongs to the worker app; the API replica does API + scheduler + sync work only.
     workerEnabled: false
     // The GUI is a separate origin on Container Apps (one ingress FQDN per app).
@@ -1413,7 +1903,7 @@ module controlPlane 'control-plane.bicep' = {
     acrLoginServer: acrLoginServer
     minReplicas: controlPlaneMinReplicas
     maxReplicas: controlPlaneMaxReplicas
-    privateNetworks: privateNetworks
+    privateNetworks: appPrivateNetworks
     // The estate's configuration: partitions, the values every run resolves with, repositories, the node credential.
     settings: controlPlaneSettings
     tags: tags
@@ -1444,7 +1934,9 @@ module worker 'worker.bicep' = {
     pool: workerPool
     controlPlaneUrl: controlPlaneUrl
     nodeTokenSecretName: nodeTokenSecretName
-    privateNetworks: privateNetworks
+    keyVaultSecretNames: workerVaultSecrets
+    privateNetworks: appPrivateNetworks
+    gitCredentialHosts: gitCredentialHosts
     secretEnv: [
       {
         name: 'SQLFLOW_CATALOG_DB'
@@ -1512,6 +2004,7 @@ module aiFoundry 'ai-foundry.bicep' = if (aiFoundryEnabled) {
     modelSkuName: aiFoundryModelSkuName
     transcriptionModelName: aiFoundryTranscriptionModelName
     transcriptionModelVersion: aiFoundryTranscriptionModelVersion
+    publicNetworkAccess: privateOn ? 'Disabled' : 'Enabled'
     userPrincipalIds: [
       controlPlane.outputs.identityPrincipalId
       worker.outputs.identityPrincipalId
@@ -1523,6 +2016,28 @@ module aiFoundry 'ai-foundry.bicep' = if (aiFoundryEnabled) {
       : []
     tags: tags
   }
+}
+
+// The AI Foundry account the module creates, for its diagnostic logs.
+resource aiFoundryAccount 'Microsoft.CognitiveServices/accounts@2025-06-01' existing = if (aiFoundryEnabled) {
+  name: aiFoundryName
+}
+
+resource aiFoundryDiagnostics 'Microsoft.Insights/diagnosticSettings@2021-05-01-preview' = if (aiFoundryEnabled) {
+  scope: aiFoundryAccount
+  name: diagnosticSettingName
+  properties: {
+    workspaceId: logAnalytics.id
+    logs: [
+      {
+        categoryGroup: 'allLogs'
+        enabled: true
+      }
+    ]
+  }
+  dependsOn: [
+    aiFoundry
+  ]
 }
 
 // ----------------------------------------------------------------------------------------------------- outputs ---
@@ -1544,12 +2059,15 @@ output entraRedirectUri string = empty(effectiveAzureAdClientId) ? '' : gui.outp
 @description('Next step for reads of OSDU with each person\'s own rights (osduUserRights): the consent the registration\'s permission needs, unless it was granted here. Empty otherwise.')
 output osduUserRightsConsentReminder string = provisionEntraApp && userRightsPermission ? entraApp!.outputs.delegatedApiConsentReminder : ''
 
-@description('Next step for Bicep-owned SSO: assignment is required, so no one can sign in until members are assigned. Set azureAdAllowedGroupObjectId to a security group to grant its members access, or assign users/groups in the enterprise application. Empty when a group was already assigned or SSO is off.')
-output entraAssignmentReminder string = (provisionEntraApp && empty(azureAdAllowedGroupObjectId)) ? 'Assign a group via azureAdAllowedGroupObjectId (or in the enterprise application) so members can sign in; assignment is required and none are assigned yet.' : ''
+@description('Next step for Bicep-owned SSO: assignment is required, so no one can sign in until members are assigned. Name security groups for the roles in azureAdRoleGroupObjectIds (or azureAdAllowedGroupObjectId), or assign users/groups in the enterprise application. Empty when a group was already assigned or SSO is off.')
+output entraAssignmentReminder string = (provisionEntraApp && empty(azureAdAllowedGroupObjectId) && entraRoleGroupCount == 0) ? 'Assign groups to the roles via azureAdRoleGroupObjectIds (or azureAdAllowedGroupObjectId, or in the enterprise application) so members can sign in; assignment is required and none are assigned yet.' : ''
 
-@description('Next step for each tenant named in azureAdAdditionalAllowedTenantIds: this template cannot grant role assignments outside its own home tenant, so an admin in that tenant must consent to the app (creates their own local enterprise application object) and then assign the SqlFlow.User role to their own users or groups on it. Empty when no additional tenant was configured or SSO is off.')
+@description('The app roles a person is assigned on the registration, by product role, as a token\'s roles claim carries them; user signs a person in with azureAdDefaultRole. Empty when the registration is not provisioned here.')
+output entraAppRoles object = provisionEntraApp ? union({ user: entraApp!.outputs.appRoleValue }, entraApp!.outputs.productRoleValues) : {}
+
+@description('Next step for each tenant named in azureAdAdditionalAllowedTenantIds: this template cannot grant role assignments outside its own home tenant, so an admin in that tenant must consent to the app (creates their own local enterprise application object) and then assign the app\'s roles (SqlFlow.Viewer, SqlFlow.Operator, SqlFlow.Admin, or SqlFlow.User) to their own users or groups on it. Empty when no additional tenant was configured or SSO is off.')
 output entraForeignTenantReminder string = (provisionEntraApp && !empty(azureAdAdditionalAllowedTenantIds))
-  ? 'For each tenant in azureAdAdditionalAllowedTenantIds: an admin there must consent to app ${effectiveAzureAdClientId}, then assign the SqlFlow.User role to their own users/groups in their own enterprise application view.'
+  ? 'For each tenant in azureAdAdditionalAllowedTenantIds: an admin there must consent to app ${effectiveAzureAdClientId}, then assign its roles (SqlFlow.Viewer, SqlFlow.Operator, SqlFlow.Admin, or SqlFlow.User) to their own users/groups in their own enterprise application view.'
   : ''
 
 @description('The API base URL: point CLI remotes (SQLFLOW_URL) and any external scheduler at this.')
@@ -1596,6 +2114,12 @@ output externalTriggerKeySecrets { *: string } = toObject(filter(items(externalT
 
 @description('The vault\'s URI.')
 output keyVaultUri string = keyVault.properties.vaultUri
+
+@description('What of the vault each app\'s identity may read: the secrets it is granted one by one, or [\'*\'] for the whole vault (flowVaultSecrets [\'*\']). A secret a flow names directly that is not listed here is refused to the app that reads it: add it to flowVaultSecrets.')
+output keyVaultAccess object = {
+  controlPlane: controlPlane.outputs.keyVaultAccess
+  worker: worker.outputs.keyVaultAccess
+}
 
 @description('The AI Foundry endpoint, or empty when aiFoundryName was not set.')
 output aiFoundryEndpoint string = aiFoundryEnabled ? aiFoundry!.outputs.endpoint : ''

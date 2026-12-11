@@ -28,9 +28,13 @@ concurrency:
 # the same with bash tools/test.sh --full before opening a pull request. Container images runs on a pull request only
 # when what the images are built from changes.
 #
-# Conventions, Power BI extractor, Build and test, Container images and Terraform checks are the checks the main ruleset
-# requires (.github/rulesets/main.json): renaming a job renames its check, so a rename changes both files together. A
-# required job its condition skips counts as passed.
+# Conventions, Power BI extractor, Build and test, Container images and Terraform checks are the checks of this workflow
+# the main ruleset requires (.github/rulesets/main.json), beside CodeQL's (codeql.yml) and Dependency review
+# (dependency-review.yml): renaming a job renames its check, so a rename changes both files together. A required job its
+# condition skips counts as passed.
+#
+# Every action is taken at a commit, its release beside it as a comment, never by a tag that can be moved; Dependabot's
+# github-actions pull request moves the commits (.github/dependabot.yml).
 #
 # A repository that runs CI of its own (a fork with workflows of its own) turns this workflow off with the repository
 # variable CI_ENABLED set to false, as DEPLOY_METHOD turns off the Deploy workflow: every job then skips. Turning it off
@@ -44,7 +48,7 @@ jobs:
     if: vars.CI_ENABLED != 'false'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The guard walks back to the squashed subtree commit and the checks compare the change with what it is
           # based on, so both need the full history, not the default shallow clone.
@@ -58,7 +62,7 @@ jobs:
       # The wiki is linted whole on every change with SQLFlow's linter, through the options a product's wiki takes, after
       # the tests of SQLFlow's docs scripts the documentation is built with (CLAUDE.md, The OSDU Wiki). Both read
       # frontmatter with PyYAML.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -131,7 +135,7 @@ jobs:
     if: vars.CI_ENABLED != 'false'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install build dependencies
         run: |
@@ -160,7 +164,7 @@ jobs:
     steps:
       # Two commits deep: a pull request's merge commit and its first parent, the base it merges into, which the MCP
       # server's checks compare to see whether the pull request changes the crates.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
@@ -169,13 +173,13 @@ jobs:
         run: bash tools/github/free-runner-disk.sh
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Setup Node
         id: setup-node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -343,20 +347,20 @@ jobs:
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-tests')))
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A clean build and the SQL Server image fill the runner's disk unless the runner's unused toolchains go first.
       - name: Free disk space
         run: bash tools/github/free-runner-disk.sh
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Setup Node
         id: setup-node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
           cache: npm
@@ -479,7 +483,7 @@ jobs:
 
       - name: Keep the end-to-end report
         if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: osdu-gui-e2e-report
           path: |
@@ -498,7 +502,7 @@ jobs:
     outputs:
       images: ${{ steps.paths.outputs.images }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -532,14 +536,16 @@ jobs:
   # ready (its catalog created, SQLFlow's and the OSDU module's migrations applied) and sign in the
   # admin it provisions; the GUI image has to serve its pages and the runtime configuration it is
   # given; the MCP image has to answer its probe and turn away a request without a token. The
-  # worker image needs a control plane token to start, so it is only built.
+  # worker image needs a control plane token to start, so it is only built. Then Trivy writes each
+  # image's SBOM, kept as the run's container-image-sboms artifact, and scans each image: a high or
+  # critical vulnerability that has a fix fails the job.
   images:
     name: Container images
     needs: [ changes ]
     if: vars.CI_ENABLED != 'false' && needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # A clean build and the images fill the runner's disk unless the runner's unused toolchains go first.
       - name: Free disk space
@@ -680,6 +686,72 @@ jobs:
             exit 1
           fi
 
+      # Trivy, pinned by the commit of setup-trivy's release and by its own version. Both are releases GitHub keeps
+      # immutable, made after the March 2026 compromise of Trivy's tags (GHSA-69fq-xp46-6x23).
+      - name: Install Trivy
+        id: trivy
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: v0.77.0
+
+      # One CycloneDX SBOM per image: the base image's OS packages and every library the image ships (the hosts' NuGet
+      # packages, the MCP server's crates where its binary records them), each with its version and licence. It is the
+      # SBOM of the image built from this commit's Dockerfile and sources, which a deployment builds again from the same
+      # commit and the same pinned base images.
+      - name: Write each image's SBOM
+        id: sbom
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/sbom"
+          for image in control-plane worker gui mcp; do
+            reference="osdu-delivery-${image}:ci"
+            if ! docker image inspect "$reference" > /dev/null 2>&1; then
+              echo "$reference was not built (the steps above say why), so it has no SBOM."
+              continue
+            fi
+            trivy image --quiet --timeout 10m --format cyclonedx \
+              --output "$RUNNER_TEMP/sbom/osdu-delivery-${image}.cdx.json" "$reference"
+            echo "osdu-delivery-${image}.cdx.json: $(jq '.components | length' "$RUNNER_TEMP/sbom/osdu-delivery-${image}.cdx.json") components"
+          done
+
+      - name: Keep the SBOMs
+        if: ${{ !cancelled() && steps.sbom.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: container-image-sboms
+          path: ${{ runner.temp }}/sbom
+          if-no-files-found: error
+          retention-days: 90
+
+      # Each image is scanned whatever the others' results, so one image's findings never hide another's. A finding is
+      # a vulnerability rated high or critical in a package the image holds, for which a fixed version exists; each is
+      # listed with that version. It is fixed where the package comes from: a base image's digest (Dependabot's docker
+      # pull request, or a newer tag by hand) or a package the hosts pin. One with no fix yet is not a finding here.
+      - name: Scan the images for fixable high and critical vulnerabilities
+        if: ${{ !cancelled() && steps.trivy.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          failed=()
+          for image in control-plane worker gui mcp; do
+            reference="osdu-delivery-${image}:ci"
+            if ! docker image inspect "$reference" > /dev/null 2>&1; then
+              echo "$reference was not built (the steps above say why), so it is not scanned."
+              continue
+            fi
+            echo "=== $reference"
+            if ! trivy image --quiet --timeout 10m --scanners vuln --pkg-types os,library \
+                 --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --format table "$reference"; then
+              echo "::error::$reference holds a high or critical vulnerability that has a fix, listed above with the version that fixes it."
+              failed+=("$image")
+            fi
+          done
+          if [ "${#failed[@]}" -gt 0 ]; then
+            echo "Images with fixable high or critical vulnerabilities: ${failed[*]}." >&2
+            exit 1
+          fi
+
   # The Terraform estate (osdu/deploy/terraform) is checked without Azure: its formatting, an init against the
   # committed lock file with no backend, validation, and its tests, which run against the mocked providers they
   # declare. The CLI is the 1.8 line, the floor versions.tf names, so the checks prove the floor holds.
@@ -691,10 +763,10 @@ jobs:
       run:
         working-directory: osdu/deploy/terraform
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v4
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
           terraform_version: 1.8.5
           terraform_wrapper: false
@@ -730,7 +802,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Sign in to the registry
         env:
@@ -792,7 +864,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Create the release
         env:

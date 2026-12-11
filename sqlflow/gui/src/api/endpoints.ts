@@ -4,7 +4,7 @@
 import { del, get, getAnonymous, getText, post, postAnonymous, postBinary, put, streamSse, type QueryParams, type SseFrame } from "./client";
 import type {
   RunExplained, RunParameterValues, RunValue, ScheduleParameters,
-  AccessToken, AllSearchResult, Attention, AuthProviders,
+  AccessAuditEvent, AccessToken, AllSearchResult, Attention, AuthProviders,
   ChatAskRequest, ChatCapabilities, ChatConversation, ChatConversationsPurged, ChatDiagram, ChatMessage, ChatTranscription,
   ColumnHit, ComputeTask, ComputeTaskAccepted, ComputeTaskRequest,
   DataStream, DataStreams, DispatchSnapshot, EstateEnvironments, FlowActivity, FlowFires,
@@ -53,8 +53,9 @@ export const authApi = {
     postAnonymous<TokenResponse>("/api/v1/auth/token", { secret, subject: null, scopes }),
   /** Trade the live session token for a fresh one; authenticated by the token it replaces. AuthContext drives this
    * on a timer so a working session never lapses under the user. Answers 401/403 once the session may no longer
-   * roll (past the absolute cap, account deactivated, or a credential that does not renew at all). */
-  renew: () => post<SessionResponse>("/api/v1/auth/renew"),
+   * roll (past the absolute cap, account deactivated, or a credential that does not renew at all). An Entra session
+   * passes a fresh Entra ID token of its account, so the roll takes the role its app roles map to now. */
+  renew: (idToken?: string) => post<SessionResponse>("/api/v1/auth/renew", idToken === undefined ? undefined : { idToken }),
   /** Bind a pending device sign-in to this session: the client that shows the code signs in as this person. */
   approveDevice: (userCode: string) => post<void>("/api/v1/auth/device/approve", { userCode }),
   denyDevice: (userCode: string) => post<void>("/api/v1/auth/device/deny", { userCode }),
@@ -716,6 +717,26 @@ export const userApi = {
   deactivate: (id: string) => post<User>(`/api/v1/users/${id}/deactivate`),
   setPassword: (id: string, password: string) => post<User>(`/api/v1/users/${id}/password`, { password }),
   roles: () => get<Role[]>("/api/v1/roles"),
+};
+
+// ---- Access audit (admin scope: who signed in, from where, and who changed whose access) -------------------------------
+
+export interface AccessAuditQuery extends PageQuery {
+  /** Events at or after this instant (ISO). */
+  from?: string;
+  /** Events before this instant (ISO). */
+  to?: string;
+  actor?: string;
+  subject?: string;
+  action?: string;
+  outcome?: string;
+  /** Text anywhere in the action, actor, subject, method, address, user agent or detail. */
+  q?: string;
+}
+
+export const accessAuditApi = {
+  /** One page of events, newest first. */
+  list: (query: AccessAuditQuery = {}) => get<PagedResult<AccessAuditEvent>>("/api/v1/access-audit", query as QueryParams),
 };
 
 // ---- AI contexts (admin scope: what the assistant may use, and the approval that lets it) ---------------------------

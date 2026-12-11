@@ -21,6 +21,8 @@ keywords:
   - chat assistant
   - sqlflow_control_plane_url
   - operator action
+  - destructive operation
+  - mcp surface marker
   - gui links
   - osdu id link
   - explorer link
@@ -107,6 +109,11 @@ run:
 
 A record is still identified: its OSDU id, source key, label and source file name are how it is found and traced.
 
+The control plane holds the cache changes to it as well: every call this server makes carries its surface marker
+(below), and the cache changes route (`GET /api/v1/delivery/cache/tags`) answers a marked call, or an assistant run's
+token, with `oldValue` and `newValue` null and a `summary` that names the type, the record and the path without the
+values. `delivery_cache_changes` leaves the three out besides.
+
 A `!` question is answered from the data an approved AI context opens. SQLFlow's semantic layer tools
 (`get_semantic_layer`, `search_semantic_layer`, `list_semantic_tables`, `describe_semantic_table`) answer from the AI
 contexts an admin approved (`*.ai-context.yaml` files in a synced repository, see SQLFlow's
@@ -178,8 +185,8 @@ Every `delivery_*` tool calls a route under `/api/v1/delivery` and nothing else 
 | What will this removal take out, and how did it last run? | `delivery_removals` (it reads; approving and removing are in the GUI) |
 
 Six tools act. Each describes itself as an "(operator action)": the marker says the tool changes state, and the
-assistant is told to use one only when the person asked for that action. The control plane admits any signed-in user to
-these routes (only admin routes check a scope), so in practice a token that can sign in can use them
+assistant is told to use one only when the person asked for that action. These routes take the `operate` scope, so a
+token signed in as an operator or an admin can use them and a viewer's is refused
 ([authentication and identity](../concepts/authentication-and-identity.md)). Each is recorded in the audit trail under the
 caller's name.
 
@@ -193,11 +200,34 @@ caller's name.
 | Approve or reject pending cache changes. | `delivery_decide_cache_changes` |
 
 An OSDU flow is run with SQLFlow's `trigger_run`, which carries the kind's `operation`, `values` and `payload`
-([running an OSDU flow](../cli/run.md)); `list_flow_kinds` names each kind's operations and which of them write to the
-flow's target. `list_ai_contexts` says, to an admin, where each AI context stands. `run_trace` reads what a run did, `sync_repo_source` syncs a repository after a push and `run_schedule` fires a
-schedule, the last two operator actions of SQLFlow's that a chat run is refused as `trigger_run` is. The server's instructions tell the assistant to run an operation that changes
-or removes what OSDU holds (`reverse`, `undo`, `remove`, `delete-ledger`, an inventory's or a removal flow's `remove`)
-only when the person asked for that exact operation; nothing in the server enforces it.
+([running an OSDU flow](../cli/run.md)); `list_flow_kinds` names each kind's operations, which of them write to the
+flow's target, and which are destructive. `list_ai_contexts` says, to an admin, where each AI context stands. `run_trace` reads what a run did, `sync_repo_source` syncs a repository after a push and `run_schedule` fires a
+schedule, the last two operator actions of SQLFlow's that a chat run is refused as `trigger_run` is.
+
+### What an AI client cannot start
+
+Every call this server makes to the control plane carries `X-SqlFlow-Surface`: `assistant` in a session opened on the
+assistant surface, and `mcp` on every other, over stdio as the VS Code extension and an editor's agent run it, and over
+HTTP. The server sets it from how the session was opened, never from a tool's argument, so the model cannot drop it.
+The person's own credential is otherwise unchanged, with one exception: the control plane refuses a marked call, with
+403 `Not available to an AI client`, anything that destroys or reverses what earlier runs wrote
+([AI clients start nothing destructive](../../../../sqlflow/docs/reference/concepts/authentication-and-identity.md#ai-clients-start-nothing-destructive)):
+
+| Refused through MCP | What it is |
+| --- | --- |
+| A delivery flow's `reverse`, `undo`, `remove` and `delete-ledger` | Taking a run or submission back, undoing unfinished deliveries, removing records, deleting the ledger ([removal and reversal](../concepts/removal-and-reversal.md)) |
+| An inventory flow's `remove` and `restore` | Removing a finding's ids from OSDU, and bringing removed records back |
+| A removal flow's `remove`, run on its own | Its default, so a run of a removal flow naming no operation is refused too, and so is a node scope with such a member |
+| The delivery routes that do the same (`DeliveryAssistantAccess.Destructive`) | Removing, deleting or purging records, reversing a run, deleting a ledger or what a missing document left, an inventory's removal and restore, approving a removal flow's held removals, pruning a cache's history, removing a dimension |
+
+The refusal names what was refused and says the person runs it in the GUI or with the `sqlflow` CLI, which send no
+marker; the server's instructions and `trigger_run`'s description say the same, so the assistant does not try. Every
+other operation, and every operator action above, runs as the person asked.
+
+A schedule is not fenced. `run_schedule` fires one whatever its members do, a removal flow's `remove` and an inventory's
+removal included, as the GUI's Run now does: what a schedule runs, and with which operation, is its definition, reviewed
+where the repository is, so removing records on a schedule is an everyday operation for every developer who operates.
+Schedules firing on their own are not affected either.
 
 ### Links into the GUI
 
@@ -341,7 +371,8 @@ its rules and opens each run's session in the conversation's mode, so it answers
 does: schema whole in estate mode, and a `!` question answered from the data in data mode, with its query run and the
 answer saved on request. The six operator actions (`DeliveryAssistantAccess.ActionTools`), `trigger_run` and every
 other tool that starts work are refused to a chat run by the control plane, and the assistant says where a person does
-it. The same fence holds any call this server marks as the assistant's, such as the Slack bot's. A deployment that sets
+it; a destructive operation is refused to every client of this server, the chat's included
+([what an AI client cannot start](#what-an-ai-client-cannot-start)). The same fence holds any call this server marks as the assistant's, such as the Slack bot's. A deployment that sets
 `ControlPlane:Assistant:Mcp:AllowedTools` narrows the tools a run may call. Explain, on a code view, sends what the view
 shows as the question, and is off on every view of record content (a record's Source and Render tabs, a preview, a cache
 item), so the GUI keeps to the same rule as this server ([AI in OSDU Delivery](../concepts/ai-features.md#what-a-model-is-sent)).

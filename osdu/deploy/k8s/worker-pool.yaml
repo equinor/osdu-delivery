@@ -35,7 +35,8 @@ spec:
       terminationGracePeriodSeconds: 600
       containers:
         - name: worker
-          image: osdu-delivery-worker:latest # replace with your registry tag
+          # Replace with your registry's image, by its digest: <registry>/osdu-delivery-worker@sha256:<digest>.
+          image: osdu-delivery-worker:latest
           env:
             # The node polls the control plane's dispatcher for work over the node protocol; the run queue lives
             # there, never in the catalog. The token is a personal access token minted with the `node` scope.
@@ -58,6 +59,9 @@ spec:
             - name: SQLFLOW_GIT_TOKEN
               valueFrom:
                 secretKeyRef: { name: osdu-delivery-secrets, key: git-token }
+            # The git hosts besides github.com a pinned checkout may send a credential to, as the control plane has them.
+            - name: SQLFLOW_GIT_CREDENTIAL_HOSTS
+              value: ""
             # The metadata database, the one the control plane's catalog is in, reached with a login of this tier's
             # own, never the catalog's credential: the delivery ledger per record as a run plans and delivers, and the
             # osdu schema's dimension tables and views the flows that build and read them name (${env:SQLFLOW_CATALOG_DB}).
@@ -68,6 +72,9 @@ spec:
             # a proxy resolves to a private address. Empty reaches public addresses only; loopback, link-local and
             # cloud metadata addresses are never reachable.
             - name: SQLFLOW_DELIVERY_PRIVATE_NETWORKS
+              value: ""
+            # The same ranges for SQLFlow's own HTTP requests (api and translation flows, a dataverse source).
+            - name: SQLFLOW_ACQUIRE_PRIVATE_NETWORKS
               value: ""
             # Every ${env:...} reference the pool's flows use that no partition supplies resolves HERE, on the node,
             # and in the control plane, which answers a person's reads of a flow (a probe, a read-back, a preview, the

@@ -32,8 +32,10 @@
 name: osdu-delivery
 
 services:
+  # SQL Server's 2022 line, pinned by its digest as the images' base images are, so the stack starts on the server it
+  # was pinned to and not on whatever 2022-latest names next; Dependabot moves the digest (.github/dependabot.yml).
   mssql:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?set MSSQL_SA_PASSWORD in .env}
@@ -106,10 +108,14 @@ services:
       OSDU_DATA_DB: "Server=mssql;Database=OsduData;User ID=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True"
       OSDU_CLIENT_SECRET: ${OSDU_CLIENT_SECRET:-}
       SQLFLOW_DELIVERY_PRIVATE_NETWORKS: ${SQLFLOW_DELIVERY_PRIVATE_NETWORKS:-}
+      SQLFLOW_ACQUIRE_PRIVATE_NETWORKS: ${SQLFLOW_DELIVERY_PRIVATE_NETWORKS:-}
       # The git credentials a repository source naming none is synced with: the GitHub App, then the token (.env).
       SQLFLOW_GITHUB_APP_ID: ${SQLFLOW_GITHUB_APP_ID:-}
       SQLFLOW_GITHUB_APP_PRIVATE_KEY: ${SQLFLOW_GITHUB_APP_PRIVATE_KEY:-}
       SQLFLOW_GIT_TOKEN: ${SQLFLOW_GIT_TOKEN:-}
+      # The git hosts besides github.com a credential may be sent to (bitbucket.org, comma separated); empty sends one
+      # to github.com alone. Keep the worker's the same.
+      SQLFLOW_GIT_CREDENTIAL_HOSTS: ${SQLFLOW_GIT_CREDENTIAL_HOSTS:-}
     ports:
       - "5000:8080"
     healthcheck:
@@ -124,7 +130,7 @@ services:
   # tables inside a database but never a database, so this one is created here, once. Running it again changes
   # nothing.
   dbinit:
-    image: mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
     depends_on:
       mssql:
         condition: service_healthy
@@ -173,8 +179,10 @@ services:
       SQLFLOW_GITHUB_APP_ID: ${SQLFLOW_GITHUB_APP_ID:-}
       SQLFLOW_GITHUB_APP_PRIVATE_KEY: ${SQLFLOW_GITHUB_APP_PRIVATE_KEY:-}
       SQLFLOW_GIT_TOKEN: ${SQLFLOW_GIT_TOKEN:-}
+      SQLFLOW_GIT_CREDENTIAL_HOSTS: ${SQLFLOW_GIT_CREDENTIAL_HOSTS:-}
       # The private ranges the delivery engine may reach (CIDR, comma separated); empty reaches public addresses only.
       SQLFLOW_DELIVERY_PRIVATE_NETWORKS: ${SQLFLOW_DELIVERY_PRIVATE_NETWORKS:-}
+      SQLFLOW_ACQUIRE_PRIVATE_NETWORKS: ${SQLFLOW_DELIVERY_PRIVATE_NETWORKS:-}
     restart: unless-stopped
 
   gui:
