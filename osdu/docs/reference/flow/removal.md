@@ -175,7 +175,7 @@ source**, a table or view of a source database, never both:
 
 | Key | Applies to | What it is |
 | --- | --- | --- |
-| `type` | reader | The reader, as a SQLFlow file flow names it: `csv`, `xls`, `xlsx`, `json`, `jsonl`, `ndjson`, `xml`, `parquet`, `prq`, `duckdb` or `delta`. |
+| `type` | reader | The reader, as a SQLFlow file flow names it: `csv`, `xls`, `xlsx`, `json`, `jsonl`, `ndjson`, `xml`, `parquet` or `prq`. |
 | `location` | reader | The folder, file, glob or URI, relative to the flow file unless rooted, a URI or a `${env:...}` / `${keyvault:...}` reference; `{name}` tokens and `{partition}` are filled first, and a value holding a path separator or `..` is refused. Required unless `options.srcPath` names it. An `${env:...}` reference in it resolves from the values set for no partition, then the node's environment, never a partition's own value ([a flow's source connection](../concepts/environment-variables.md#a-flows-source-connection)). |
 | `options` | reader | The reader's options, exactly as a SQLFlow file flow's source takes them. The file lifecycle (`copyToPath`, `zipToPath`, `srcDeleteIngested`, `srcDeleteAtPath`) is refused: reading keys never moves or deletes a source's files; so is `settledFilesOnly`, the engine's to set. A date window (`initFromFileDate`, `initToFileDate`, `incrementalAfterDate`) is refused for `keys`, whose read must be whole, and taken for `removed`, which only removes less. |
 | `connection` | table | The source database's connection, a `${env:NAME}` or `${keyvault:vault/secret}` reference (a SQL Server one may be a connection string holding no secret). An `${env:...}` reference in it resolves as one in `location` does. |
@@ -348,7 +348,7 @@ flow's **Deletions** tab, through `GET /api/v1/delivery/removals/ledgers/{ledger
 A deletion is lifted on its own when the source holds the key again, its row was loaded again, its mark was taken off, or
 a newer row of it was delivered ([What a run finds](#what-a-run-finds)). An operator lifts one at any time: **Deliver again** on the record's page, a
 selection of up to 1,000 on a deletions grid, `POST /api/v1/delivery/flows/{pipelineId}/lift-removal` or
-`sqlflow records lift-removal`. The deletion goes and the record table's row is unmarked (when the table cannot be
+`sqlflow records lift-removal`; an AI client is refused with 403. The deletion goes and the record table's row is unmarked (when the table cannot be
 reached from where the lift runs, the answer says the row keeps its mark and why); a record the removal took out is asked
 to be planned again, so the
 delivery flow's next run (or the deliver run the lift queues, when asked) reads its row and delivers it under its id; a

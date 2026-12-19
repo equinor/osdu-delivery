@@ -5,6 +5,14 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [Unreleased]
 
+### Dimensions
+
+- **A dimension's attributes and element fields can be looked up in a dataset the record holds.** `lookups` with `in`,
+  `findBy` and `redirect`, read by `{ lookup, read }`, and `fetchRecords` for datasets under `data.ExtensionProperties`;
+  the language server knows the keys, a dimension's Table and Keys tabs mark each looked-up value with how it was found,
+  or why none was, and the docs the MCP server serves describe them
+  ([dimension lookups](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/dimension-lookups.md)).
+
 ### Cache flows
 
 - **A table type takes attributes read from the partition's cache.** `attributes: { LogCurveTypeID: { cache:
@@ -12,8 +20,18 @@ product's own changes are in the [repository's change log](https://github.com/Ta
   language server knows `cache` and `findBy` under a table's attributes, and the docs the MCP server serves describe them
   ([table attributes](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/cache-table-attributes.md)).
 
+### Flows
+
+- **The editor offers only the source types the product reads.** Completion, hover and the key checks of the language
+  server, and the MCP server's `list_flow_keys`, `describe_flow_key` and docs, no longer offer `duckdb` or `delta`, the
+  keys only that reader reads, or its page; a flow naming either type is flagged, as the product refuses to run it
+  ([the source readers](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/architecture.md#one-composition-in-every-host)).
+
 ### Mappings
 
+- **A mapping's template findings arrive however busy the editor is.** A key the template lacks was reported only
+  when no other document changed within the next 300 ms; a change elsewhere (an output channel is a document) dropped
+  the check. Each open mapping is now checked on its own.
 - **A lookup can redirect a record.** `$redirect` beside `$findBy` on a `$cache` node or a lookup uses the record the
   found record names in fields of its own, by one field or the several its key is made of (`name = nameRedirect and
   type = typeRedirect`), and the language server and the docs the MCP server serves describe it
