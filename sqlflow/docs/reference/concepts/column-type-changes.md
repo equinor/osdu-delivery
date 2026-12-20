@@ -60,7 +60,7 @@ Anything not listed in tiers 1 and 2 is tier 3.
 
 | Tier | Changes | What the engine does |
 | --- | --- | --- |
-| 1. Widening | Within a family, to a type that holds every value of the old one: a longer `varchar`/`nvarchar`/`varbinary`, `varchar` to `nvarchar`, `char` to `varchar`, `tinyint` to `smallint` to `int` to `bigint`, more `decimal` integer digits or scale, `real` to `float`, `smallmoney` to `money`, a higher `datetime2` scale, `date` to `datetime2`. | Applied automatically. In place when SQL Server records it in metadata; otherwise by the safe rewrite, only with `schema.allowTableRewrite: true`. |
+| 1. Widening | Within a family, to a type that holds every value of the old one: a longer `varchar`/`nvarchar`/`varbinary`, `varchar` to `nvarchar`, `char` to `varchar`, `tinyint` to `smallint` to `int` to `bigint`, more `decimal` integer digits or scale, `real` to `float`, `smallmoney` to `money`, a higher `datetime2` scale, `date` to `datetime2`; and a `bit` to a number, whose every value it holds. | Applied automatically. In place when SQL Server records it in metadata; otherwise by the safe rewrite, only with `schema.allowTableRewrite: true`. |
 | 2. Checked conversion | Text (`varchar`/`nvarchar`) to `tinyint`, `smallint`, `int`, `bigint`, `decimal(p,s)`, `date`, `datetime2`, `bit` or `uniqueidentifier`; one of those to `varchar`/`nvarchar`; a shorter `varchar`/`nvarchar`, or `nvarchar` to `varchar`; an integer to a `decimal` with room for every value of it. Only on a column that is not a key, identity, hash or primary-key column. | Only with `schema.convertTypes: true`. Every stored value is checked first; any that does not convert without loss refuses the change with a count and a sample. Otherwise the safe rewrite applies it. |
 | 3. Manual | Every change to a key, identity, hash or primary-key column (other than an in-place length growth); a lossy change (`float` to `decimal`, a smaller scale, `datetime2` to `date`, `datetime` to `datetime2`, any narrowing other than of text); every change on a system-versioned (temporal), columnstore, CDC-tracked or partitioned table; a column a computed column, a check or default constraint, a foreign key, a schema-bound module, a full-text index, a clustered index, a primary key or a unique constraint references; a table with no identity column, primary key or unique index on NOT NULL columns. | Refused. The run, the plan and `validate` say why, which tier it is, and the manual steps. Nothing is applied in part. |
 
@@ -162,14 +162,15 @@ decimal's digits, a date becoming a date and time). When the values no longer fi
 integer column, a word in a date column), the column still keeps its type instead of silently becoming something else:
 under `onConvertError: fail` the read of the view stops on the value, and under `silentNull` the value reads as NULL and
 the run warns with how many do. Only a declaration changes it, with two exceptions: a `bit` becomes a number once a number
-other than 0 and 1 lands, since every number but 0 would read as 1, and a column the table stores as `datetimeoffset` is
+other than 0 and 1 lands, since every number but 0 would read as 1 (a target behind the view grows with it under
+`schema.allowTableRewrite: true`, and without it the run stops before it writes a 2 as 1), and a column the table stores as `datetimeoffset` is
 read as one.
 
 ## A declared type in the view
 
 When a type-only declaration (`type` with no `expr`) changes the type an existing view column has, the landed values
 are checked first with the same lossless test (an ISO time, with its offset or without, also converts to
-`datetimeoffset`). If any does not convert, the declaration is refused for that run: the
+`datetimeoffset`; a blank is no value, and `yes` and `no` are a `bit`, as the view reads them). If any does not convert, the declaration is refused for that run: the
 column keeps the type it had, and the run reports the count and a sample at warning level (`view.typechange`), until
 the author maps the values with an expression (for example `expr: "NULLIF(@ColName, 'NA')"` beside the type, or a
 `CONVERT` with the style the text is written in) or declares a type that holds them. A declared expression is the

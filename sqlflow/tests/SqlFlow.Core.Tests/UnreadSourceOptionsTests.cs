@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using SqlFlow.Core.Model;
 using SqlFlow.DuckDb;
@@ -40,6 +39,20 @@ public sealed class UnreadSourceOptionsTests
     [InlineData("delta", "deltaVersoin: 3", "'source.options.deltaVersoin' is not an option the delta reader reads here, so it does nothing. Did you mean 'deltaVersion'?")]
     public void An_option_the_reader_does_not_read_is_named_with_its_line_and_what_was_meant(string type, string option, string expected)
         => Assert.Equal("line 6, column 5: " + expected, Assert.Single(Notices(type, option)));
+
+    [Theory]
+    [InlineData("csv", "maxRows: ten", "'source.options.maxRows' is 'ten', which is not a whole number, so the csv reader goes by its default.")]
+    [InlineData("csv", "header: yes", "'source.options.header' is 'yes', which is not true or false, so the csv reader goes by its default.")]
+    [InlineData("json", "searchSubDirectories: 1", "'source.options.searchSubDirectories' is '1', which is not true or false, so the json reader goes by its default.")]
+    [InlineData("duckdb", "unionByName: on", "'source.options.unionByName' is 'on', which is not true or false, so the duckdb reader goes by its default.")]
+    public void An_option_whose_value_the_reader_cannot_read_says_what_it_wants(string type, string option, string expected)
+        => Assert.Equal("line 6, column 5: " + expected, Assert.Single(Notices(type, option)));
+
+    [Theory]
+    [InlineData("csv", "maxRows: 10", "header: True", "trim: 'false'", "srcDeleteIngested:")] // one left blank is one not set
+    [InlineData("duckdb", "unionByName: true", "hivePartitioning: False")]
+    public void An_option_whose_value_reads_says_nothing(string type, params string[] options)
+        => Assert.Empty(Notices(type, options));
 
     [Fact]
     public void Each_unread_option_is_its_own_notice_and_the_others_are_left_alone()
@@ -92,8 +105,9 @@ public sealed class UnreadSourceOptionsTests
             listed.Where(o => !read.Contains(o)).Order(StringComparer.Ordinal));
     }
 
-    private static string Census([CallerFilePath] string here = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "docs", "reference", "flow", "keys.json"));
+    // From the test's output folder, since a CI build does not keep the path of its sources.
+    private static string Census()
+        => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "docs", "reference", "flow", "keys.json"));
 
     [Fact]
     public void A_source_no_file_reader_reads_or_whose_options_the_reader_refuses_is_left_to_its_reader()

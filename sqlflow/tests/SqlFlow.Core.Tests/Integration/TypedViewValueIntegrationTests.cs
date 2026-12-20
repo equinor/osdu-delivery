@@ -5,6 +5,7 @@ using SqlFlow.Core.Model;
 using SqlFlow.SqlServer;
 using SqlFlow.SqlServer.Catalog;
 using SqlFlow.SqlServer.Ingestion;
+using SqlFlow.SqlServer.Schema;
 using Xunit;
 
 namespace SqlFlow.Tests.Integration;
@@ -196,6 +197,55 @@ public sealed class TypedViewValueIntegrationTests : IDisposable
         Assert.Equal(read, await ValuesAsync(cs, table));
     });
 
+    // The sink's locale has a decimal point, so a comma groups thousands where thousands are and nowhere else.
+    [SkippableTheory]
+    [InlineData("1,234.5|12|1,234,567", "decimal", "1234.5,12.0,1234567.0")]
+    [InlineData("1 234|-12 345.5", "decimal", "1234.0,-12345.5")]
+    [InlineData("1,5|2,25", "varchar", "1,5,2,25")] // not 15 and 225
+    [InlineData("0,125|1,5", "varchar", "0,125,1,5")]
+    [InlineData("1234,567", "varchar", "1234,567")]
+    [InlineData("16 2|10 20", "varchar", "16 2,10 20")]
+    [InlineData("1.234,56", "varchar", "1.234,56")]
+    public Task A_separator_groups_thousands_only_where_thousands_are(string landed, string type, string read) => WithTableAsync(async (cs, table) =>
+    {
+        var rows = landed.Split('|').Select((value, i) => $"{i + 10},\"{value}\"");
+        await LandAsync(cs, table, "csv", $"Id,Value\n{string.Join('\n', rows)}\n");
+
+        Assert.Equal(type, await TypeAsync(cs, table, "Value"));
+        Assert.Equal(read, await ValuesAsync(cs, table));
+    });
+
+    [SkippableFact]
+    public Task A_decimal_comma_in_a_column_the_view_reads_as_a_number_is_not_read_as_another() => WithTableAsync(async (cs, table) =>
+    {
+        var lenient = new TypeInferencePolicy { Enabled = true, OnConvertError = ConvertErrorMode.SilentNull };
+        await LandAsync(cs, table, "csv", "Id,Value\n10,2.5\n11,7.25\n", lenient);
+
+        var (_, warnings) = await LandAsync(cs, table, "csv", "Id,Value\n10,2.5\n11,\"1,5\"\n", lenient);
+
+        Assert.Equal("2.50,NULL", await ValuesAsync(cs, table));
+        Assert.Contains("1 of 2 landed value(s) do not convert to decimal", Assert.Single(warnings), StringComparison.Ordinal);
+    });
+
+    [SkippableTheory]
+    [InlineData("5,  ,7", "int", "5,NULL,7")]
+    [InlineData("1.5,  ,2", "decimal(9,2)", "1.50,NULL,2.00")]
+    [InlineData("2026-01-02,  ,2026-03-04", "datetime2(0)", "2026-01-02T00:00:00,NULL,2026-03-04T00:00:00")]
+    [InlineData("Y,  ,no", "bit", "1,NULL,0")]
+    public Task A_declared_type_reads_a_text_as_an_inferred_one_does(string landed, string type, string read) => WithTableAsync(async (cs, table) =>
+    {
+        var content = $"Id,Value\n{string.Join('\n', landed.Split(',').Select((value, i) => $"{i + 10},{value}"))}\n";
+        var declared = new ColumnTransform { Name = "Value", Type = type };
+        await LandAsync(cs, table, "csv", content, declared);
+        Assert.Equal(read, await ValuesAsync(cs, table));
+
+        // Declared over a view that has the column as text, the same values are no loss, so the type is taken.
+        await IntegrationDb.ExecuteAsync(cs, $"ALTER VIEW [dbo].[v_{table}] AS SELECT [Id], [Value] FROM [dbo].[{table}];");
+        var (result, _) = await LandAsync(cs, table, "csv", content, declared);
+        Assert.Equal(TypeChangeStatus.Applied, Assert.Single(result.TypeChanges, c => c.Column == "Value").Status);
+        Assert.Equal(read, await ValuesAsync(cs, table));
+    });
+
     [SkippableFact]
     public Task A_view_that_reads_a_column_as_bit_reads_it_as_a_number_once_others_land() => WithTableAsync(async (cs, table) =>
     {
@@ -205,6 +255,57 @@ public sealed class TypedViewValueIntegrationTests : IDisposable
         await LandAsync(cs, table, "csv", "Id,Value\n10,1\n11,0\n12,2\n13,7\n");
         Assert.Equal("tinyint", await TypeAsync(cs, table, "Value"));
         Assert.Equal("1,0,2,7", await ValuesAsync(cs, table));
+    });
+
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task The_target_behind_the_view_follows_a_bit_that_became_a_number(bool allowed) => WithTableAsync(async (cs, table) =>
+    {
+        var flowId = allowed ? 7413 : 7414;
+        var target = table + "_arc";
+        var flow = new IngestionFlow
+        {
+            FlowId = flowId,
+            Source = new IngestionSource { Server = "sink", Table = new RelationalObject { Database = new SqlConnectionStringBuilder(cs).InitialCatalog, Schema = "dbo", Name = "v_" + table } },
+            Target = new IngestionTarget { Server = "sink", Table = new RelationalObject { Database = new SqlConnectionStringBuilder(cs).InitialCatalog, Schema = "dbo", Name = target } },
+            Load = new IngestionLoadPolicy { KeyColumns = ["Id"] },
+            SchemaSync = new SchemaSyncPolicy { AllowTableRewrite = allowed },
+        };
+        try
+        {
+            // A column is rewritten by the rows' identity, so the target has one, as a target with a surrogate key does.
+            await IntegrationDb.ExecuteAsync(cs, $"CREATE TABLE [dbo].[{target}] ([RecId] int IDENTITY(1,1) NOT NULL PRIMARY KEY, [Id] tinyint NULL, [Value] bit NULL);");
+            await LandAsync(cs, table, "csv", "Id,Value\n10,1\n11,0\n");
+            var first = await RelationalIngestionHarness.BuildRunner().RunAsync(flow);
+            Assert.True(first.Success, first.Error);
+            Assert.Equal("bit", await IntegrationDb.ColumnTypeAsync(cs, target, "Value"));
+
+            await LandAsync(cs, table, "csv", "Id,Value\n10,1\n11,2\n12,7\n");
+            var second = await RelationalIngestionHarness.BuildRunner().RunAsync(flow);
+
+            var change = Assert.Single(second.TypeChanges, c => c.Column == "Value");
+            if (allowed)
+            {
+                Assert.True(second.Success, second.Error);
+                Assert.Equal(TypeChangeStatus.Applied, change.Status);
+                Assert.Equal("tinyint", await IntegrationDb.ColumnTypeAsync(cs, target, "Value"));
+                Assert.Equal("1,2,7", await IntegrationDb.ScalarAsync<string>(cs, $"SELECT STRING_AGG(CONVERT(varchar(9), [Value]), ',') WITHIN GROUP (ORDER BY [Id]) FROM [dbo].[{target}];"));
+            }
+            else
+            {
+                // Stopped before it wrote a 2 as 1, and the run says which key lets the column grow.
+                Assert.False(second.Success);
+                Assert.Equal(TypeChangeStatus.Pending, change.Status);
+                Assert.Equal(ColumnTypeChange.AllowTableRewrite, change.RequiresOptIn);
+                Assert.Equal("1,0", await IntegrationDb.ScalarAsync<string>(cs, $"SELECT STRING_AGG(CONVERT(varchar(9), [Value]), ',') WITHIN GROUP (ORDER BY [Id]) FROM [dbo].[{target}];"));
+            }
+        }
+        finally
+        {
+            await IntegrationDb.DropTableAsync(cs, target);
+            await RelationalIngestionHarness.DropStagingAsync(cs, flowId);
+        }
     });
 
     [SkippableTheory]
