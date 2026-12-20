@@ -26,6 +26,7 @@ keywords:
   - RedirectTo
 yamlPath: "(documentType: mapping) record.<property>.$redirect, lookups.<name>.$redirect"
 related:
+  - delivery-guide-consolidating-aliases
   - delivery-flow-mapping-lookups-redirect-entry
   - delivery-flow-mapping-lookups
   - delivery-flow-mapping-lookups-composite
@@ -71,7 +72,8 @@ Use `$redirect` when the cached data itself says, record by record, "not this on
 
 - an alias that must resolve to another alias (a curve mnemonic filed under one alias set that the business wants read as
   another), kept on the record in a list read with [`$entry` and `$to`](mapping-lookups-redirect-entry.md), the case
-  [the example](#example-an-alias-read-as-another-alias) works through;
+  [the example](#example-an-alias-read-as-another-alias) works through and the guide
+  [consolidating aliases](../guides/consolidating-aliases.md) sets up from end to end;
 - a code or record superseded by another, the old one kept so old sources still find it (`ReplacedBy`, `SupersededBy`,
   `UseInstead`, `RedirectTo`);
 - two records merged into one, the other kept pointing at it.
@@ -168,6 +170,10 @@ what a refresh does.
 | Names several records | Holds the record: `... to NameAlias.AliasName 'GR', which matches 2 LogCurveType records exactly (...) in <version>; the record redirected from names one`. |
 | Is read from a field holding several values | Holds the record: `LogCurveType '<id>' holds 2 values at 'RedirectTo' in <version> (...), and $redirect '<line>' names one record by it; ...`. |
 | Leads in a circle | Holds the record: `the LogCurveTypeAlias redirects in <version> lead in a circle ('21' to '22' to '21'), so no record of them is the one to use; one of them names no other`. |
+
+The mapping's [overview](../concepts/mapping-overview.md#reading-the-canvas) draws a redirect as a loop on the lookup's dot and a
+`redirect` mark on the line, marks the fields naming the record to use **redirects** on the cached table, and lays the lines out
+in the property's panel.
 
 A redirect that leads nowhere holds the record rather than leaving the property out: the business said not to use the
 record found, and a record without the property would hide that.

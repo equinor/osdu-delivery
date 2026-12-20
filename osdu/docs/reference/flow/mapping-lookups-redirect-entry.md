@@ -24,6 +24,7 @@ keywords:
   - two entries for one alias
 yamlPath: "(documentType: mapping) record.<property>.$redirect.$entry, record.<property>.$redirect.$to, lookups.<name>.$redirect.$entry, lookups.<name>.$redirect.$to"
 related:
+  - delivery-guide-consolidating-aliases
   - delivery-flow-mapping-lookups-redirect
   - delivery-flow-mapping-lookups-composite
   - delivery-flow-mapping-lookups
@@ -61,6 +62,9 @@ hold the alias the record was found by, the values the findBy line compared at `
 `RedirectAliasName` and `RedirectAliasNameType`. `$entry` compares a field of the entry (on the left) with a field of the
 record found (on the right); `$to` compares a field of the record to use (on the left) with a field of the entry (on the
 right), as every [`$redirect`](mapping-lookups-redirect.md) line does.
+
+Why a source's names are worth reading as one, and the whole setup from the reference records to the delivered log, is
+the guide [consolidating aliases](../guides/consolidating-aliases.md).
 
 ## When to use it
 
@@ -156,6 +160,10 @@ With Acme-GR holding GR in `Composite_Interpreted`, and Acme-IMAGE_GR the entrie
 | DUP | Image_GR_Interpreted | Acme-IMAGE_GR | Two entries for DUP | The log is held: which alias to read cannot be told |
 | ILT_OLD | Cased Hole_ILT_Interpreted | Acme-ILT_OLD | ILT_OLD to ILT in `Cased%20Hole_ILT_Interpreted` | Acme-ILT's: the set's code, escaped or not, meets the reference an alias holds |
 
+The mapping's [overview](../concepts/mapping-overview.md#reading-the-canvas) draws it as a loop on the lookup's dot and a
+`redirect` mark on the line, lists `NameAliasRedirect` once on the cached table, marked **redirects**, and shows in a property's
+panel how the entry is chosen and what it names.
+
 ## How the entry is chosen
 
 1. The lookup's findBy lines find the record as they always do ([lookups](mapping-lookups.md)).
@@ -229,7 +237,9 @@ the records built from what it moved ([change detection](../concepts/change-dete
   removes it tags the records built from it `changed` (`LogCurveType '<id>': what its NameAliasRedirect entries name for
   AliasName 'GRX' and AliasNameType 'Image_GR_Interpreted' changed from nothing to RedirectAliasName 'DT' and
   RedirectAliasNameType 'Composite_Interpreted'`). One changing an entry for any other alias tags none of them. A
-  question too long for the ledger's columns records the whole list instead, which every change to it reaches.
+  question too long for the ledger's columns records the whole list instead, which every change to it reaches. The cache page's
+  **Deliveries** lists such a change as `LogCurveType.NameAliasRedirect` for `GR1, Image_GR_Interpreted`, what the entry named
+  before and names now beside it, or **no entry**.
 - Each record the walk reached, by the alias it was reached under, as a findBy line records the record it finds, so a
   refresh that moves that alias out of the record reaches them too.
 - A record found by the name alone asked no entry, and records none.

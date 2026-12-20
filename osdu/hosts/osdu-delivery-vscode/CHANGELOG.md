@@ -22,6 +22,10 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ### Flows
 
+- **A delivery flow's Records tab searches as the Records page does.** It finds a record in any interface of the flow,
+  opening on **All interfaces** until one is picked, says which value of each record matched, finds a label as its row
+  shows it, and keeps the search when a record opened from it is closed
+  ([finding records](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/ledger.md#finding-records)).
 - **The editor offers only the source types the product reads.** Completion, hover and the key checks of the language
   server, and the MCP server's `list_flow_keys`, `describe_flow_key` and docs, no longer offer `duckdb` or `delta`, the
   keys only that reader reads, or its page; a flow naming either type is flagged, as the product refuses to run it
@@ -34,12 +38,16 @@ product's own changes are in the [repository's change log](https://github.com/Ta
   the check. Each open mapping is now checked on its own.
 - **A lookup can redirect a record.** `$redirect` beside `$findBy` on a `$cache` node or a lookup uses the record the
   found record names in fields of its own, by one field or the several its key is made of (`name = nameRedirect and
-  type = typeRedirect`), and the language server and the docs the MCP server serves describe it
+  type = typeRedirect`), and the language server and the docs the MCP server serves describe it. A mapping's
+  **Overview** draws it as a loop on the lookup's dot and a `redirect` mark on the line, and a property's panel shows what
+  is followed
   ([redirecting a record](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-redirect.md)).
 - **A redirect can be read from the entry for the alias a record was found by.** `$redirect: { $entry: ..., $to: ... }`
   uses the record holding the alias that the found record's entry for its alias names (a curve type's
   `NameAliasRedirect`); the language server's description of `$redirect` and the docs the MCP server serves describe it
-  ([redirecting by an entry of a list](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-redirect-entry.md)).
+  ([redirecting by an entry of a list](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-redirect-entry.md);
+  the guide [consolidating aliases](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/guides/consolidating-aliases.md)
+  sets it up from end to end).
 - **A findBy line meets fields of one repeated array in one item.** `NameAlias.AliasName = ... and
   NameAlias.AliasNameTypeID = ...` finds the record holding both in one alias, never one in one alias and the other in
   another, with `data.NameAlias` cached whole; the preflight refuses the line against a cache that keeps the two apart

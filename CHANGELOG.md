@@ -17,8 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   several hold, or a circle hold the record. What each record's entries named for the alias is recorded, so a refresh that
   adds, changes or removes the entry for it tags exactly the records built from it, and the preflight reads every entry of
   the version: targets that lead nowhere, entries for an alias their record does not hold, a mistyped list or field. A
-  curve type that keeps its redirects needs no table of alias rows and no `$coalesce` fallback
-  ([redirecting by an entry of a list](osdu/docs/reference/flow/mapping-lookups-redirect-entry.md)).
+  curve type that keeps its redirects needs no table of alias rows and no `$coalesce` fallback. The cache page's
+  **Deliveries** lists a change to an entry by the alias it is for and what it named before and names now
+  ([redirecting by an entry of a list](osdu/docs/reference/flow/mapping-lookups-redirect-entry.md); the guide
+  [consolidating aliases](osdu/docs/reference/guides/consolidating-aliases.md) sets it up from end to end).
 - **A dimension looks values up in a dataset its record holds.** `lookups` on a dimension, and under its `elements`, find
   one item of an array of objects the record holds (`in: data.ExtensionProperties.CurveTypes`) by `findBy` lines, as a
   mapping's findBy lines find a cached record: in one item, by tiers, a reference met by its code, several items giving
@@ -39,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record's extension properties), by one field (`Code = RedirectTo`) or by the several its key is made of
   (`name = nameRedirect and type = typeRedirect`). A record redirected again is followed to the last; one that names a
   record the cache does not hold, several, or a circle holds the record. Every step is recorded, so a cache refresh that
-  adds, changes or removes a redirect tags the records built from it
+  adds, changes or removes a redirect tags the records built from it. A mapping's **Overview** draws a redirect as a loop on
+  the lookup's dot and a `redirect` mark on its line, and a property's panel shows what is followed
   ([redirecting a record](osdu/docs/reference/flow/mapping-lookups-redirect.md)).
 - **One approval lets a large removal of source rows through.** When a source loses many rows at once on purpose, the
   ingestion flow's key match holds them and so does a removal's guard; **Approve removals (N)** on the delivery flow's
@@ -1034,6 +1037,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([zoom and pan](sqlflow/docs/reference/guides/mcp-diagrams.md#zoom-and-pan)).
 
 ### Changed
+- **A flow's Records tab searches as the Records page does, in every interface of the flow.** The tab of a source with
+  several interfaces searched only the interface picked at its top, so a record the Records page finds was missing from
+  the page its flow's card opens. It now opens on **All interfaces** (the card's counts open every record they count) and
+  narrows to one when it is picked, which is where records are selected and acted on. Each hit says which value matched, and
+  the search and its filters are in the address, so coming back from a record finds them as they were left. On both pages a
+  label is found as its row shows it, across its words (`NO 16/2-10 / COMP`), a held or failed record shows its last
+  error, and an empty answer says so when more records start with the term than were read. `GET /api/v1/delivery/records`
+  and its export take `pipelineId` ([finding records](osdu/docs/reference/concepts/ledger.md#finding-records)).
 - **The Delivery page's cards go by the flows' names, whatever their records do.** A card no longer moves when its
   verdict changes: a run, a failure or a release leaves every card where it was, so a flow is found where it was last
   seen. A flow that needs someone still says so in the line under its name, the header line counts those flows, and
