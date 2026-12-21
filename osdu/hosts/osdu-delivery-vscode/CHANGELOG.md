@@ -5,6 +5,15 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [Unreleased]
 
+### The explorer
+
+- **The explorer's filter checks several values in a list.** Each value listed under a property has a box to check, and a
+  second value checked makes the condition **is one of** (**is none of** from **is not**); typing narrows the list without
+  dropping what is checked, and the values checked and the conditions in force are drawn in the accent colour
+  ([conditions and properties](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/explorer.md#conditions-and-properties)).
+
+## [1.0.14]
+
 ### Dimensions
 
 - **A dimension's attributes and element fields can be looked up in a dataset the record holds.** `lookups` with `in`,
