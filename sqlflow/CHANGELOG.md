@@ -7,7 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **A flow's `lifecycle:` decides which environments take it.** One repository serves dev, test and prod, and each
+  environment's syncs now take the flows that have reached its own lifecycle: `development` (or `dev`) only in dev, the new
+  `test` in dev and test, `production` (or `prod`) in all of them. The rest are ignored: no pipeline, no
+  schedule, no lineage, and their history kept where an environment had taken them before. The environment's lifecycle is
+  the one `ControlPlane:Environments:Current` names, or `ControlPlane:Environments:Lifecycle` where the name is not a
+  lifecycle's ([which flows an environment takes](docs/reference/concepts/environments.md#which-flows-an-environment-takes)).
+- **The repository's page lists the pipelines its environment ignores**, each with its lifecycle, its file and since when,
+  and says why. The API lists them at `GET /api/v1/repos/{id}/ignored-pipelines`.
+- **`sqlflow db sync --lifecycle dev|test|prod`** says which flows a sync from the command line takes. Without it, a sync
+  and a run's write-back keep to what the repository's last sync asked for
+  ([sqlflow db](docs/reference/cli/db.md#options)).
+
 ### Changed
+- **A flow that names no `lifecycle:` is development, not production.** It alerts nobody, in any estate, and an environment
+  named `test`, `prod` or `production` (`ControlPlane:Environments:Current`) stops taking it: the first sync after the
+  upgrade deactivates every pipeline there whose file does not say it has come that far, and its schedules with it. Before
+  upgrading, write `lifecycle: production` in the flows that run in production or have to alert; until that is done, set
+  `ControlPlane:Environments:Lifecycle` to `development` to keep taking every flow. What was deactivated is taken again by
+  the first sync after the line is added
+  ([which flows an environment takes](docs/reference/concepts/environments.md#which-flows-an-environment-takes)).
+- **`lifecycle:` is read on `api`, `cpy` and `sftp` flows.** It was dropped without a word there, so such a flow notified
+  as production whatever its file said; an unknown value now fails the load, as on every other kind
+  ([the lifecycle declaration](docs/reference/flow/overview.md#the-lifecycle-declaration)).
+- **SQLFlow states its version, 3.0.0, in everything it ships.** The assemblies said 1.0.0 (the default, as no version
+  was set), the language server and the MCP server 0.1.0, the GUI 0.1.0 and the VS Code extension 0.2.0. Each now says
+  3.0.0, as SQLFlow v3 is: `Directory.Build.props` sets it for the assemblies, and `tools/Cargo.toml` for the crates,
+  whose servers report it on startup. A product built on SQLFlow keeps its own version apart: `SqlFlow.Product.props`
+  beside SQLFlow's folder gives every assembly it builds the product's version, and `SQLFLOW_PRODUCT_VERSION` at build
+  time the language server's ([SQLFlow's version, and a product's](tools/README.md#sqlflows-version-and-a-products)).
 - **The documentation search answers the kind of question asked.** `search_docs` ranks a stemmed BM25 over each page's
   title, keywords, summary and text, and weighs a page by its type's kind (reference, concept, guide or rationale) for
   the question's intent: the `intent` an assistant passes (`explain`, `reference`, `howto`, `troubleshoot`, `rationale`,
@@ -157,6 +186,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   baseline comparison; queries no longer need it. The chat capability `dataOpsRunQuery` is `runQuery`.
 
 ### Added
+- **The VS Code extension on the Marketplace.** It is published as `delta-forge.sqlflow`, one package per platform
+  (Windows, Linux, macOS on Apple silicon and Intel), each carrying the language server, the MCP server and the `sqlflow`
+  command line built for it, signed, with the notices of every third-party component they ship and SQLFlow's wiki
+  beside its reference pages. Two workflows build and publish it, and only when a person runs them
+  ([Publishing it](tools/README.md#publishing-it)).
 - **A key that does nothing says so.** `sqlflow validate` and every run of a flow warn about a key its loader reads past,
   misspelled or under the wrong section, with its line and what was probably meant, about an option under a file source's
   `source.options` its reader does not read or whose value it cannot (`maxRows: ten`, `header: yes`), and about `load.skipUpdateExisting` and `load.skipInsertNew` under a history,
@@ -370,8 +404,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   answer text it fails and says why it was not retried. A streamed error shows its message instead of the whole event
   ([When the provider fails](docs/reference/guides/chat-assistant.md#when-the-provider-fails)).
 - The language engine refused every YAML anchor and alias as a syntax error (`an anchor (&name) is not read here`),
-  though the loaders read them, so a document that wrote a block once (`$findBy: &lines`) and used it again
-  (`$findBy: *lines`) was marked broken in the editor, in the GUI and by the MCP server's `validate_flow` while it ran.
+  though the loaders read them, so a document that wrote a block once (`from: &amount`) and used it again
+  (`from: *amount`) was marked broken in the editor, in the GUI and by the MCP server's `validate_flow` while it ran.
   An alias now reads as a copy of the block its anchor marks, as the loaders read it: what it brings in is checked under
   the key it stands at, and a finding about it is marked on the alias. An alias inside the block its own anchor marks,
   and aliases that repeat more than 100,000 values, are syntax errors. Each check reads the document once, where it read
@@ -422,6 +456,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   durations too ([How long a run took](docs/reference/concepts/shadow-catalog.md#how-long-a-run-took)).
 
 ### Security
+- **A YAML file can no longer stop the control plane.** A document whose mapping key is a list that holds itself
+  overflowed the stack as it was read, which ends the process, so one such file in a repository took down the sync that
+  read it. YamlDotNet is 18.1.2, past CVE-2026-142212. Nesting past 100 levels is refused as invalid YAML, and a number
+  written as a block (`|`) is the text it is written as. An unquoted value that holds an underscore, such as `25_10_1`,
+  stays text as before ([the shadow catalog](docs/reference/concepts/shadow-catalog.md)).
 - **A browser's Entra session ends one token lifetime after Entra last confirmed the account.** The session token
   carries that moment (`idp_time`), a roll with a fresh ID token sets it again, and a roll without one keeps it, so an
   account blocked or removed in Entra keeps its browser session at most `AccessTokenMinutes` rather than to
