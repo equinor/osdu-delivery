@@ -5,6 +5,23 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ## [Unreleased]
 
+### Pages
+
+- **A page's link is one click away.** The link sign beside a page's title copies a link to the page in the browser, named
+  for what it shows and on the tab it is on, and the one in a card's heading a link that opens the page on that card. They
+  are shown once `sqlflow.guiUrl`, or the environment, names the GUI's address
+  ([sharing a page](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/guides/share-a-page.md)).
+- **A page comes back on the tab it was left on,** and in the partition it was read in, when the editor restarts: both are in
+  its address now ([what an address keeps](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/guides/share-a-page.md#what-an-address-keeps)).
+
+### The explorer
+
+- **The explorer downloads a dataset's file and a well log's curves.** The file opens in the browser from a link OSDU
+  signs, and the curves of the version in view are saved as one Parquet file, up to 256 MB here
+  ([downloading files and curves](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/concepts/explorer-downloads.md)).
+- **A link opened from a page reaches the browser exactly as the page wrote it.** Its escapes were undone on the way, which
+  a signed link to a file does not survive.
+
 ### Environments
 
 - **The repository's page lists the pipelines its environment ignores.** A flow of `lifecycle: development`, or of none,
@@ -16,6 +33,11 @@ product's own changes are in the [repository's change log](https://github.com/Ta
 
 ### Writing documents
 
+- **A mapping's redirect can change what belongs with the value.** The editor knows `$alsoSet` beside `$redirect`, which gives
+  other properties of the item, such as a curve's `CurveID`, what the redirect's entry holds. The mapping's **Overview** says
+  on both properties that the one changes the other, and a record's **Preview** lists every value changed with what it was,
+  and each curve whose bulk data goes under its new name
+  ([changing what belongs with the value](https://github.com/TahirRiaz/osdu-delivery/blob/main/osdu/docs/reference/flow/mapping-lookups-redirect-entry.md#changing-what-belongs-with-the-value)).
 - **`lifecycle` takes `test`, and the short words `dev` and `prod`.** The editor offers them, marks another value, and says
   on hover which environments take the flow. A flow without the key is development, not production. It knows the key on `api`, `cpy` and `sftp` flows too
   ([the lifecycle declaration](https://github.com/TahirRiaz/osdu-delivery/blob/main/sqlflow/docs/reference/flow/overview.md#the-lifecycle-declaration)).

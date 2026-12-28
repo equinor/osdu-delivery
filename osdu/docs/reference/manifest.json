@@ -2572,6 +2572,7 @@
         "build a dimension"
       ],
       "related": [
+        "delivery-concept-explorer-downloads",
         "delivery-concept-search-terms",
         "delivery-concept-gui",
         "delivery-concept-templates",
@@ -2619,7 +2620,7 @@
         "osdu/hosts/osdu-delivery-mcp/src/links.rs",
         "osdu/gui/src/module.tsx",
         "osdu/gui/src/features/delivery/explorer/ExplorerPage.tsx",
-        "osdu/gui/src/features/delivery/useLinkedPartition.ts",
+        "osdu/gui/src/features/delivery/useAddressPartition.ts",
         "osdu/gui/src/features/delivery/explorer/ExplorerWelcome.tsx",
         "osdu/gui/src/features/delivery/explorer/ExplorerResults.tsx",
         "osdu/gui/src/features/delivery/explorer/ExplorerTypeRail.tsx",
@@ -2758,6 +2759,51 @@
       ]
     },
     {
+      "id": "delivery-concept-explorer-downloads",
+      "corpus": "reference",
+      "path": "concepts/explorer-downloads.md",
+      "title": "Downloading files and curves from the explorer",
+      "type": "concept",
+      "summary": "How the explorer downloads the file of a dataset record by a signed link, and the curves a DDMS holds for a record version as Parquet.",
+      "keywords": [
+        "download from osdu",
+        "download a file from osdu",
+        "download curves",
+        "download las file",
+        "dataset file download",
+        "dataset--File.Generic",
+        "signed url",
+        "downloadURL",
+        "ddms download",
+        "parquet download",
+        "trajectory stations download",
+        "OSDU_WELLBORE_DDMS_ROOT"
+      ],
+      "related": [
+        "delivery-concept-explorer",
+        "delivery-concept-user-rights",
+        "delivery-concept-partitions",
+        "delivery-concept-environment-variables",
+        "delivery-concept-api",
+        "delivery-flow-ddms"
+      ],
+      "sourceRefs": [
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DeliveryExplorerEndpoints.Downloads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/ExploreOperation.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/OperationFiles.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Operations/PartitionConnection.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/FileDownloads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Assertions/WellboreBulk.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Assertions/WellboreCurves.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Search/ExplorerDownloads.cs",
+        "osdu/src/SqlFlow.Delivery/Storage/ParquetJoin.cs",
+        "osdu/gui/src/features/delivery/explorer/RecordDownloads.tsx",
+        "osdu/gui/src/features/delivery/explorer/explorerDownloads.ts",
+        "osdu/specs/core/file/openapi.yaml",
+        "osdu/specs/wellbore-ddms/openapi.json"
+      ]
+    },
+    {
       "id": "delivery-concept-gui",
       "corpus": "reference",
       "path": "concepts/gui.md",
@@ -2770,6 +2816,8 @@
         "osdu pages",
         "flow page tabs",
         "partition picker",
+        "share a link",
+        "copy link",
         "flow does not deliver to this partition",
         "tests board",
         "partitions page"
@@ -2792,7 +2840,9 @@
         "osdu/gui/src/module.tsx",
         "osdu/gui/src/features/delivery/runMeasures.ts",
         "osdu/gui/src/features/delivery/PartitionSwitcher.tsx",
-        "osdu/gui/src/features/delivery/useLinkedPartition.ts",
+        "osdu/gui/src/features/delivery/partitionAddress.ts",
+        "osdu/gui/src/features/delivery/useAddressPartition.ts",
+        "osdu/deploy/docker/link-previews.json",
         "osdu/gui/src/features/delivery/DeliveryFlowPanel.tsx",
         "osdu/gui/src/features/delivery/runStarted.tsx",
         "osdu/gui/src/features/delivery/RunsUnderWay.tsx",
@@ -7929,11 +7979,16 @@
       "path": "flow/mapping-lookups-redirect-entry.md",
       "title": "Redirecting by an entry of a list ($redirect: $entry, $to): an alias read as another alias, kept on the record",
       "type": "flow-reference",
-      "summary": "Read an alias as another alias from a list the record keeps beside its aliases: $redirect with $entry and $to follows the entry for the alias found.",
+      "summary": "Read an alias as another from a list the record keeps: $redirect with $entry and $to follows the entry, and $alsoSet changes what goes with it.",
       "keywords": [
         "$entry",
         "$to",
         "$redirect: { $entry, $to }",
+        "$alsoSet",
+        "$alsoSet: { CurveID: RedirectCurveID }",
+        "change another property with a redirect",
+        "rename a curve with a redirect",
+        "RedirectCurveID",
         "entry redirect",
         "redirect from a list",
         "redirect per alias",
@@ -7950,7 +8005,7 @@
         "several redirections on one record",
         "two entries for one alias"
       ],
-      "yamlPath": "(documentType: mapping) record.<property>.$redirect.$entry, record.<property>.$redirect.$to, lookups.<name>.$redirect.$entry, lookups.<name>.$redirect.$to",
+      "yamlPath": "(documentType: mapping) record.<property>.$redirect.$entry, record.<property>.$redirect.$to, record.<property>.$alsoSet, lookups.<name>.$redirect.$entry, lookups.<name>.$redirect.$to",
       "yamlKeys": [
         {
           "path": "record.<property>.$redirect.$entry",
@@ -7960,6 +8015,12 @@
         },
         {
           "path": "record.<property>.$redirect.$to",
+          "documentTypes": [
+            "mapping"
+          ]
+        },
+        {
+          "path": "record.<property>.$alsoSet",
           "documentTypes": [
             "mapping"
           ]
@@ -7979,6 +8040,7 @@
       ],
       "related": [
         "delivery-guide-consolidating-aliases",
+        "delivery-guide-bulk-data",
         "delivery-flow-mapping-lookups-redirect",
         "delivery-flow-mapping-lookups-composite",
         "delivery-flow-mapping-lookups",
@@ -7990,11 +8052,13 @@
       ],
       "sourceRefs": [
         "osdu/src/SqlFlow.Delivery/Documents/MappingMapper.Record.cs",
+        "osdu/src/SqlFlow.Delivery/Documents/MappingMapper.AlsoSet.cs",
         "osdu/src/SqlFlow.Delivery/Model/MappingDefinition.cs",
         "osdu/src/SqlFlow.Delivery/Snapshots/ReferenceRedirects.cs",
         "osdu/src/SqlFlow.Delivery/Snapshots/ReferenceEntries.cs",
         "osdu/src/SqlFlow.Delivery/Snapshots/EntryQuestion.cs",
         "osdu/src/SqlFlow.Delivery/Rendering/EntryValues.Cache.cs",
+        "osdu/src/SqlFlow.Delivery/Rendering/RedirectChanges.cs",
         "osdu/src/SqlFlow.Delivery/Engine/Snapshots/CacheImpact.cs",
         "osdu/src/SqlFlow.Delivery/Validation/Preflight.RedirectEntry.cs"
       ]
@@ -9190,6 +9254,8 @@
         "ddmsroot",
         "bulk session",
         "curveid",
+        "rename a bulk column",
+        "renamed curve",
         "referencecurveid"
       ],
       "related": [
@@ -9197,6 +9263,7 @@
         "delivery-flow-routes",
         "delivery-flow-delivery",
         "delivery-flow-mapping",
+        "delivery-flow-mapping-lookups-redirect-entry",
         "delivery-cli-check",
         "delivery-cli-preview",
         "delivery-guide-multi-kind-source",
@@ -9216,6 +9283,9 @@
         "osdu/src/SqlFlow.Delivery/Engine/Protocols/Ddms/WellboreDdmsV3Shape.cs",
         "osdu/src/SqlFlow.Delivery/Engine/Protocols/WellboreDdmsRules.cs",
         "osdu/src/SqlFlow.Delivery/Engine/Protocols/WellboreDdmsBulkLink.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/BulkNames.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/RenamedPayloadSource.cs",
+        "osdu/src/SqlFlow.Delivery/Storage/ParquetFooter.cs",
         "osdu/src/SqlFlow.Delivery.Cli/DeliveryCliModule.cs",
         "osdu/samples/welldb/templates/osdu_wks_work-product-component--WellLog_1.4.0.json",
         "osdu/specs/wellbore-ddms/openapi.json"
@@ -9280,6 +9350,8 @@
         "$redirect",
         "$entry",
         "$to",
+        "$alsoSet",
+        "RedirectCurveID",
         "read an alias as another alias",
         "alias without an alias set",
         "master data decides",
@@ -9300,7 +9372,8 @@
         "delivery-concept-preflight",
         "delivery-guide-reference-data-cache",
         "delivery-guide-lookup-table-cache",
-        "delivery-guide-writing-a-mapping"
+        "delivery-guide-writing-a-mapping",
+        "delivery-guide-bulk-data"
       ],
       "sourceRefs": [
         "osdu/src/SqlFlow.Delivery/Documents/MappingMapper.Record.cs",
@@ -9973,7 +10046,7 @@
         "osdu/hosts/osdu-delivery-mcp/src/tools/operate.rs",
         "osdu/hosts/osdu-delivery-mcp/src/support.rs",
         "osdu/hosts/osdu-delivery-mcp/tests/server.rs",
-        "osdu/gui/src/features/delivery/useLinkedPartition.ts",
+        "osdu/gui/src/features/delivery/PartitionSwitcher.tsx",
         "osdu/src/SqlFlow.Delivery.ControlPlane/Configuration/DeliveryAssistantAccess.cs",
         "osdu/deploy/docker/mcp.Dockerfile",
         "osdu/deploy/k8s/mcp.yaml",
@@ -15048,7 +15121,7 @@
         "osdu/src/SqlFlow.Delivery.ControlPlane/Api/WorkbenchPartition.cs",
         "osdu/src/SqlFlow.Delivery.ControlPlane/Background/ConfiguredRunDispatcher.cs",
         "osdu/hosts/osdu-delivery-mcp/src/tools/operate.rs",
-        "osdu/gui/src/features/delivery/useLinkedPartition.ts",
+        "osdu/gui/src/features/delivery/PartitionSwitcher.tsx",
         "sqlflow/src/SqlFlow.ControlPlane/Hosting/ControlPlaneHost.cs",
         "sqlflow/src/SqlFlow.Catalog/CatalogEntities.cs",
         "sqlflow/src/SqlFlow.ControlPlane/Configuration/EnvironmentsOptions.cs",
@@ -15345,6 +15418,32 @@
         "sqlflow/src/SqlFlow.Catalog/CatalogSync.cs",
         "sqlflow/gui/src/features/repos/IgnoredPipelines.tsx",
         "osdu/src/SqlFlow.Delivery/Catalog/DeliveryCatalogSync.cs"
+      ]
+    },
+    {
+      "id": "delivery-wiki-0071-files-by-link-curves-through-the-control-plane",
+      "corpus": "wiki",
+      "path": "decisions/0071-files-by-link-curves-through-the-control-plane.md",
+      "title": "Decision 0071: the explorer downloads a dataset's file by a signed link and a record's curves through the control plane",
+      "type": "decision",
+      "summary": "Why a dataset's file is opened from a link OSDU signs while curves pass through the control plane, why curves are always of a version, and what bounds them.",
+      "keywords": [
+        "download files",
+        "download curves",
+        "signed link",
+        "explorer reads a ddms",
+        "file service or dataset service",
+        "curves as parquet",
+        "download limit"
+      ],
+      "related": [
+        "delivery-wiki-pattern-catalog"
+      ],
+      "sourceRefs": [
+        "osdu/src/SqlFlow.Delivery.ControlPlane/Api/DeliveryExplorerEndpoints.Downloads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Protocols/FileDownloads.cs",
+        "osdu/src/SqlFlow.Delivery/Engine/Assertions/WellboreCurves.cs",
+        "osdu/src/SqlFlow.Delivery/Storage/ParquetJoin.cs"
       ]
     },
     {

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **A shared link says what it opens.** Pasted into Teams, a mail or a document, a link reads as the page and its open tab
+  (`orders_ods · Runs · OSDU Delivery`), as the browser's tab and history now do, instead of `OSDU Delivery` alone; a
+  link sign beside every page's title copies it, and the one in a card's heading copies a link that opens the page on that
+  card, after a sign-in too ([sharing a page](sqlflow/docs/reference/guides/share-a-page.md)).
+- **An address keeps the tab and the partition in view.** A page's open tab is in its address (`?tab=`), and so is the
+  partition of every page read in one (`?partition=`), so a link, a reload and the workbench's own tabs come back to what
+  was on screen ([what an address keeps](sqlflow/docs/reference/guides/share-a-page.md#what-an-address-keeps)).
+- **A link has a card where a chat draws one,** with the product's picture and the sort of page it opens
+  (`Pipeline · OSDU Delivery`); it names nothing the page holds, since it is drawn without signing in
+  ([the card a chat shows](sqlflow/docs/reference/guides/share-a-page.md#the-card-a-chat-shows)).
 - **A flow's `lifecycle:` decides which environments take it.** Dev, test and prod read one repository, and each now takes
   the flows that have reached its own lifecycle: `development` (or `dev`) only in dev, the new `test` in dev and test,
   `production` (or `prod`) in all of them. The rest are ignored there, with what they delivered and their ledgers kept.
@@ -23,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   away, or one link (`/pipelines?lifecycle=development`); `GET /api/v1/pipelines` and the MCP server's `list_pipelines`
   take `lifecycle` too
   ([seeing what is ignored](sqlflow/docs/reference/concepts/environments.md#seeing-what-is-ignored)).
+- **The explorer downloads a dataset's file and a well log's curves.** A value that names a dataset of one file has a
+  download beside it, which opens the file straight from the platform's storage, and a record with curves in the Wellbore
+  DDMS downloads those of the version in view as one Parquet file. Whoever may use the explorer may download, with their
+  own rights where OSDU is read that way, and the control plane's log says who was given which
+  ([downloading files and curves](osdu/docs/reference/concepts/explorer-downloads.md)).
 - **The explorer's filter checks several values in a list.** Each value the editor lists under a property has a box to
   check, and a second value checked makes the condition **is one of** (**is none of** from **is not**), with no change of
   condition first; typing narrows the list without dropping what is checked, so values found by several searches are
@@ -51,6 +66,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **Deliveries** lists a change to an entry by the alias it is for and what it named before and names now
   ([redirecting by an entry of a list](osdu/docs/reference/flow/mapping-lookups-redirect-entry.md); the guide
   [consolidating aliases](osdu/docs/reference/guides/consolidating-aliases.md) sets it up from end to end).
+- **A redirect can change what belongs with the value.** `$alsoSet: { CurveID: RedirectCurveID }` beside that `$redirect`
+  gives other properties of the same item what the entry followed holds, so a curve read as another one can take its name
+  too; a property keeps its own value where no entry is followed or the entry says none. A curve renamed so has its column
+  renamed in the log's bulk data as it is sent, the files left as they are, and a name changed in the reference data sends
+  the record and its bulk data together. The mapping's overview, the record's preview and the ledger show the old name and
+  the new one ([changing what belongs with the
+  value](osdu/docs/reference/flow/mapping-lookups-redirect-entry.md#changing-what-belongs-with-the-value), [curves a
+  redirect renames](osdu/docs/reference/guides/bulk-data.md#curves-a-redirect-renames)).
 - **A dimension looks values up in a dataset its record holds.** `lookups` on a dimension, and under its `elements`, find
   one item of an array of objects the record holds (`in: data.ExtensionProperties.CurveTypes`) by `findBy` lines, as a
   mapping's findBy lines find a cached record: in one item, by tiers, a reference met by its code, several items giving
